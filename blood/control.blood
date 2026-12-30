@@ -1,0 +1,167 @@
+/// What the two hands do: movements, keys and streamed values.
+namespace vhi
+
+@derive(Copy, Eq) pub enum Key { Left, Right, Down, Up, Space }
+
+@derive(Copy, Eq) enum Phase { Waiting, Closing, Holding, Opening, Resting, Frozen }
+
+/// Seconds one step may cover, so that a hand never leaps after a pause.
+const STEP: f32 = 0.1
+
+/// The left hand on the screen: it shows movements to copy.
+pub struct ControlHand {
+    /// MyoGestic records, so the keys are off.
+    session: bool
+    /// The movement a recording cycles, or empty.
+    trajectory: str
+    /// The selected movement in `MOVEMENTS`.
+    pick: u64
+    phase: Phase
+    /// Seconds in this phase.
+    t: f32
+    /// How far a frozen hand is, from 0 to 1.
+    held: f32
+    hz: f32
+    hold_s: f32
+    rest_s: f32
+    /// The streamed values. They drive the hand while a stream is live.
+    values: [f32; 9]
+    live: bool
+}
+
+pub fn ControlHand.new() -> ControlHand {
+    ControlHand {
+        session: false, trajectory: "", pick: 0, phase: .Waiting, t: 0.0, held: 0.0
+        hz: 0.5, hold_s: 1.0, rest_s: 1.0, values: [0.0; 9], live: false
+    }
+}
+
+/// Every command goes through here, so a trajectory runs exactly as long as nothing else took over.
+fn ControlHand.enter(mut c: ControlHand, phase: Phase, held: f32) {
+    c.trajectory = ""
+    c.phase = phase
+    c.held = held
+    c.t = 0.0
+}
+
+/// How far the movement is, from 0 to 1.
+fn ControlHand.reach(c: ControlHand) -> f32 {
+    match c.phase {
+        .Waiting | .Resting => 0.0,
+        .Closing => std.f32.sin(std.num.min<f32>(c.t * c.hz, 1.0) * 1.5707963),
+        .Holding => 1.0,
+        .Opening => std.f32.sin((1.0 - std.num.min<f32>(c.t * c.hz, 1.0)) * 1.5707963),
+        .Frozen => c.held,
+    }
+}
+
+pub fn ControlHand.step(mut c: ControlHand, dt: f32, live: bool) {
+    if live { c.live = true; return }
+    if c.live {
+        // The last stream went quiet: the hand is its own again.
+        c.live = false
+        c.values = [0.0; 9]
+        c.enter(.Waiting, 0.0)
+    }
+    c.t += std.num.min<f32>(dt, STEP)
+    // One round at most, however fast.
+    for _ in 0..4u64 {
+        let (long, next) = match c.phase {
+            .Waiting | .Frozen => { return },
+            .Closing => (1.0 / c.hz, Phase.Holding),
+            .Holding => (c.hold_s, Phase.Opening),
+            .Opening => (1.0 / c.hz, Phase.Resting),
+            .Resting => (c.rest_s, Phase.Closing),
+        }
+        if c.t < long { return }
+        c.t -= long
+        c.phase = next
+    }
+    c.t = 0.0
+}
+
+/// One streamed value. It shows from the next step with a live stream.
+pub fn ControlHand.stream(mut c: ControlHand, channel: u64, value: f32) {
+    c.values[channel] = std.num.clamp<f32>(value, -1.0, 1.0)
+}
+
+pub fn ControlHand.key(mut c: ControlHand, k: Key) {
+    if c.session || c.live { return }
+    let n = MOVEMENTS.len()
+    match k {
+        .Left => { c.pick = (c.pick + n - 1) % n; c.enter(.Waiting, 0.0) },
+        .Right => { c.pick = (c.pick + 1) % n; c.enter(.Waiting, 0.0) },
+        .Down => c.enter(.Closing, 0.0),
+        .Up => c.enter(.Waiting, 0.0),
+        .Space => if c.phase == .Frozen { c.enter(.Waiting, 0.0) } else { let held = c.reach(); c.enter(.Frozen, held) },
+    }
+}
+
+/// Holds a movement's end pose, or repeats the movement if `cycle`. False if there is no such
+/// movement or a stream drives the hand.
+pub fn ControlHand.set_movement(mut c: ControlHand, name: str, cycle: bool) -> bool {
+    if c.live { return false }
+    for i in 0..MOVEMENTS.len() {
+        if MOVEMENTS[i].name == name {
+            c.pick = i
+            c.enter(if cycle { .Closing } else { .Frozen }, 1.0)
+            return true
+        }
+    }
+    false
+}
+
+/// Repeats a movement for a recording. A frequency of 0 or below and negative times keep the last
+/// setting.
+pub fn ControlHand.start_trajectory(mut c: ControlHand, name: str, hz: f32, hold_s: f32, rest_s: f32) -> bool {
+    if !c.set_movement(name, true) { return false }
+    c.trajectory = name.clone()
+    if hz > 0.0 { c.hz = hz }
+    if hold_s >= 0.0 { c.hold_s = hold_s }
+    if rest_s >= 0.0 { c.rest_s = rest_s }
+    true
+}
+
+/// Leaves the hand alone if no trajectory runs: then it may hold a state somebody asked for.
+pub fn ControlHand.stop_trajectory(mut c: ControlHand) {
+    if c.trajectory != "" { c.pick = 0; c.enter(.Frozen, 1.0) }
+}
+
+pub fn ControlHand.pose(c: ControlHand) -> Pose {
+    if c.live { standard(c.values) } else { builtin(MOVEMENTS[c.pick], c.reach()) }
+}
+
+/// MyoGestic shows these names.
+pub fn ControlHand.state(c: ControlHand) -> str {
+    match c.phase {
+        .Waiting => "waiting", .Closing => "closing", .Holding => "holding"
+        .Opening => "opening", .Resting => "resting", .Frozen => "frozen"
+    }
+}
+
+/// The right hand on the screen: it shows what a model predicts.
+pub struct Follower {
+    /// Moves towards a new value instead of jumping there.
+    blend: bool = false
+    /// The part of the way that a blending hand covers, per second.
+    speed: f32 = 5.0
+    to: [f32; 9] = [0.0; 9]
+    at: [f32; 9] = [0.0; 9]
+}
+
+pub fn Follower.set(mut f: Follower, channel: u64, value: f32) {
+    f.to[channel] = std.num.clamp<f32>(value, -1.0, 1.0)
+    if !f.blend { f.at = f.to }
+}
+
+pub fn Follower.rest(mut f: Follower) {
+    f.to = [0.0; 9]
+    f.at = f.to
+}
+
+pub fn Follower.step(mut f: Follower, dt: f32) {
+    let part = if f.blend { std.num.min<f32>(f.speed * std.num.min<f32>(dt, STEP), 1.0) } else { 1.0 }
+    for i in 0..9u64 { f.at[i] = f.at[i] + (f.to[i] - f.at[i]) * part }
+}
+
+pub fn Follower.pose(f: Follower) -> Pose { standard(f.at) }
