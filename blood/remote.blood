@@ -30,7 +30,9 @@ struct Peer {
     tx: std.bytes.Bytes
     /// Streams with a call that isn't answered yet.
     open: Vec<u32>
+    /// Calls answered so far.
     calls: u64
+    /// When something last came in.
     heard: u64
     bad: bool
 }
@@ -197,6 +199,7 @@ pub fn Remote.gone(r: Remote, c: Call, now: u64) -> bool { now >= c.due || r.fin
 pub fn Remote.answer(mut r: Remote, c: Call, body: [u8]) {
     let .Some(i) = r.find(c) else { return }
     let _ = r.peers[i].done(c.stream)
+    r.peers[i].calls += 1
     let framed = grpc.frame_message(body, .Identity, grpc.EnvelopeLimits.default()) catch { s => { r.peers[i].refuse(c.stream, s); return } }
     http.H2Conn.respond(mut r.peers[i].conn, c.stream, http.H2Message {
         headers: grpc.response_headers(.Identity, grpc.Metadata.new())

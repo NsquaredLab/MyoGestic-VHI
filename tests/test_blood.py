@@ -6,6 +6,7 @@ import subprocess
 import threading
 import time
 
+import grpc
 import pylsl
 import pytest
 from conftest import VHI_BIN
@@ -96,19 +97,28 @@ def test_this_is_the_blood_build(v2):
     assert len(m.capabilities) == 19
 
 
-def test_silent_and_garbage_clients_do_not_disturb_others(v2):
-    """More connections than there is room for, one of them sending rubbish."""
-    stub, pb2 = v2
-    idle = [socket.create_connection(("127.0.0.1", 50051)) for _ in range(40)]
-    try:
-        idle[-1].sendall(b"GET / HTTP/1.1\r\n\r\n")
-        for _ in range(64):
-            t = time.monotonic()
-            stub.GetControlManifest(pb2.GetControlManifestRequest(), timeout=5)
-            assert time.monotonic() - t < 0.2
-    finally:
-        for s in idle:
-            s.close()
+def test_silent_and_garbage_clients_do_not_disturb_others(v2, v2_pb2):
+    """More connections than there is room for, one of them sending rubbish.
+
+    A client that has been answered keeps its connection; a silent one makes room.
+    """
+    pb2, pb2_grpc = v2_pb2
+    states = []
+    with grpc.insecure_channel("127.0.0.1:50051") as channel:
+        stub = pb2_grpc.RemoteControlStub(channel)
+        stub.GetControlManifest(pb2.GetControlManifestRequest(), timeout=5)
+        channel.subscribe(states.append)
+        idle = [socket.create_connection(("127.0.0.1", 50051)) for _ in range(40)]
+        try:
+            idle[-1].sendall(b"GET / HTTP/1.1\r\n\r\n")
+            for _ in range(64):
+                t = time.monotonic()
+                stub.GetControlManifest(pb2.GetControlManifestRequest(), timeout=5)
+                assert time.monotonic() - t < 0.2
+        finally:
+            for s in idle:
+                s.close()
+    assert states == [grpc.ChannelConnectivity.READY]
 
 
 def test_a_second_copy_says_the_port_is_taken(vhi_process):
