@@ -20,3 +20,4 @@ unzip -opq "$package" LICENSE >LICENSE.liblsl
 if [ "$system" = win-x64 ]; then "${DLLTOOL:-llvm-dlltool}" -m i386:x86-64 -d lsl.def -l lsl.lib; fi
 mkdir -p ../build
 cp "$from" "../build/$ship"
+cp ../hand.bin ../logo.png ../build/

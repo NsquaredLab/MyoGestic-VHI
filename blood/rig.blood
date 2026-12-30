@@ -5,7 +5,7 @@ namespace vhi
 @derive(Copy) pub struct Mat { m: [f32; 12] }
 
 /// Degrees around X, Y and Z of the 16 bones, and of the thumb's metacarpal out of the palm.
-@derive(Copy) pub struct Pose { deg: [[f32; 3]; 16], palm: f32 }
+@derive(Copy, Eq) pub struct Pose { deg: [[f32; 3]; 16], palm: f32 }
 
 /// Where one of the nine values shows: `sign * deg[joint][axis]` are its degrees.
 pub struct Dof { name: str, joint: u64, axis: u64, sign: f32 }

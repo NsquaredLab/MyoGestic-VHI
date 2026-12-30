@@ -1,0 +1,329 @@
+/// The picture: both hands as triangles, sorted back to front, and the text around them.
+namespace vhi
+
+@derive(Copy, Eq) pub enum Msg { Press { key: Key }, Background }
+
+/// Everything the picture depends on.
+@derive(Eq) pub struct Shown {
+    control: Pose
+    predicted: Pose
+    movement: str
+    state: str
+    /// Seconds of closing, holding, opening and resting, and how much of each is over.
+    spans: [f32; 4] = [2.0, 1.0, 2.0, 1.0]
+    done: [f32; 4] = [0.0; 4]
+    /// A prediction arrives. Without one the predicted hand fades.
+    live: bool = false
+    /// Streams move the control hand.
+    streamed: bool = false
+    /// MyoGestic records, so the keys are off.
+    session: bool = false
+    dark: bool = false
+    w: f32
+    h: f32
+}
+
+/// Red, green and blue, 0 to 255.
+@derive(Copy) struct Rgb { r: u8, g: u8, b: u8 }
+
+fn Rgb.ink(c: Rgb) -> ui.Color { ui.Color.srgb(c.r, c.g, c.b, 1.0) }
+
+/// `soft` is for the smaller text, `track` lies behind keys and bars, `skin` belongs to the hand to
+/// copy and `grey` to the predicted one.
+@derive(Copy) struct Theme { ground: Rgb, ink: Rgb, soft: Rgb, track: Rgb, skin: Rgb, grey: Rgb }
+
+/// The blue of FAU's Faculty of Engineering. White on it is only just readable, so small text is
+/// white and bold too.
+const BLUE: Theme = Theme {
+    ground: Rgb { r: 87, g: 128, b: 153 }, ink: Rgb { r: 255, g: 255, b: 255 }, soft: Rgb { r: 255, g: 255, b: 255 }
+    track: Rgb { r: 52, g: 86, b: 106 }, skin: Rgb { r: 255, g: 226, b: 206 }, grey: Rgb { r: 255, g: 255, b: 255 }
+}
+const DARK: Theme = Theme {
+    ground: Rgb { r: 23, g: 33, b: 41 }, ink: Rgb { r: 243, g: 245, b: 246 }, soft: Rgb { r: 169, g: 183, b: 192 }
+    track: Rgb { r: 51, g: 66, b: 77 }, skin: Rgb { r: 239, g: 184, b: 150 }, grey: Rgb { r: 205, g: 211, b: 214 }
+}
+
+/// A corner on the screen. `z` grows towards the camera.
+@derive(Copy) struct Corner { x: f32, y: f32, z: f32, light: f32 }
+
+/// A skinned vertex: its place and its normal.
+@derive(Copy) struct Point { x: f32, y: f32, z: f32, p: f32, q: f32, r: f32 }
+
+const LEVELS: u64 = 1024
+/// The light of the last shade.
+const BRIGHT: f32 = 2.0
+
+pub struct Picture {
+    last: Option<Shown>
+    /// Only the hands, for comparing them with saved pictures.
+    plain: bool
+    /// The keys pressed since the clock last took them.
+    pressed: Vec<Key>
+    dark: bool
+    logo: ui.ImageId
+    tris: Vec<ui.engine.TriInst>
+    points: Vec<Point>
+    corners: Vec<Corner>
+    front: Vec<bool>
+    order: Vec<u64>
+    skin: Vec<ui.Color>
+    grey: Vec<ui.Color>
+    faint: Vec<ui.Color>
+}
+
+pub fn Picture.new() -> Picture {
+    Picture {
+        last: .None, plain: false, pressed: [], dark: false, logo: ui.ImageId.none(), tris: [], points: [], corners: [], front: [], order: []
+        skin: shades(0.95, 0.76, 0.65, .None), grey: shades(0.6652, 0.6652, 0.6652, .None), faint: []
+    }
+}
+
+/// Godot's light on one colour channel: ambient, sun, exposure, then brightness and contrast.
+fn channel(albedo: f64, light: f64) -> f64 {
+    let base = std.f64.pow((albedo + 0.055) / 1.055, 2.4)
+    let lin = std.num.min(base * (0.15 + 0.6 * light) * 1.31, 1.0)
+    let c = ((1.055 * std.f64.pow(lin, 1.0 / 2.4) - 0.055) * 0.85 - 0.5) * 1.25 + 0.5
+    std.num.clamp(c, 0.0, 1.0) * 255.0
+}
+
+/// A colour at every light level. With `under` most of that colour shows through.
+fn shades(r: f64, g: f64, b: f64, under: Option<Rgb>) -> Vec<ui.Color> {
+    let out = Vec.with_capacity<ui.Color>(LEVELS)
+    for i in 0..LEVELS {
+        let l = i.to_f64() / (LEVELS - 1).to_f64() * 2.0
+        let (x, y, z) = (channel(r, l), channel(g, l), channel(b, l))
+        if under is .Some(u) {
+            x = x * 0.4 + u.r.to_f64() * 0.6
+            y = y * 0.4 + u.g.to_f64() * 0.6
+            z = z * 0.4 + u.b.to_f64() * 0.6
+        }
+        out.push(ui.Color.srgb((x + 0.5).to_u8(), (y + 0.5).to_u8(), (z + 0.5).to_u8(), 1.0))
+    }
+    out
+}
+
+fn fifth(c: f32) -> f32 {
+    let q = 1.0 - std.num.clamp<f32>(c, 0.0, 1.0)
+    q * q * q * q * q
+}
+
+/// Where a point lands in a window of `w` by `h` with hands of size `s`, and Godot's light on it:
+/// Burley's rule, seen from a camera at one point.
+fn corner(v: Point, rough: f32, w: f32, h: f32, s: f32) -> Corner {
+    let len = std.f32.sqrt(v.p * v.p + v.q * v.q + v.r * v.r)
+    let (nx, ny, nz) = (v.p / len, v.q / len, v.r / len)
+    let (ex, ey, ez) = (0.0 - v.x, 1.0 - v.y, 0.09948146 - v.z)
+    let el = std.f32.sqrt(ex * ex + ey * ey + ez * ez)
+    let toward = (ex * 0.25 + ey * 0.866025 + ez * 0.433013) / el
+    // The half vector's cosine squared is (1 + light . eye) / 2.
+    let f = (1.0 + toward) * rough - 0.5
+    let nl = std.num.max<f32>(nx * 0.25 + ny * 0.866025 + nz * 0.433013, 0.0)
+    let nv = (nx * ex + ny * ey + nz * ez) / el
+    // The camera looks down on the hands: right is -X, up is Z and near is +Y.
+    Corner { x: w * 0.5 - v.x * s, y: h * 0.5 - (v.z - 0.09948146) * s, z: v.y, light: nl * (1.0 + f * fifth(nl)) * (1.0 + f * fifth(nv)) }
+}
+
+/// The size of the hands: as high as the window, unless it is narrower than 16:9.
+fn size_of(w: f32, h: f32) -> f32 { std.num.min<f32>(h, w * 9.0 / 16.0) }
+
+/// Skins one hand, and lists its corners and the triangles that face the camera.
+fn Picture.add(mut p: Picture, m: Model, pose: Pose, root: Mat, rough: f32, first: u64, w: f32, h: f32) {
+    let s = size_of(w, h)
+    let place = bones(m, pose)
+    let move_by = Vec.with_capacity<Mat>(m.binds.len())
+    for b in m.binds { move_by.push(mul(root, mul(place[b.bone], b.pose))) }
+    let base = p.corners.len()
+    p.points.clear()
+    for v in 0..m.vert.len() / 3 {
+        let a: [f32; 12] = [0.0; 12]
+        for k in 0..4u64 {
+            let wt = m.weight[v * 4 + k]
+            if wt > 0.0 {
+                let b = move_by[m.joint[v * 4 + k]]
+                for i in 0..12u64 { a[i] = a[i] + b.m[i] * wt }
+            }
+        }
+        let (x, y, z) = (m.vert[v * 3], m.vert[v * 3 + 1], m.vert[v * 3 + 2])
+        let (i, j, k) = (m.norm[v * 3], m.norm[v * 3 + 1], m.norm[v * 3 + 2])
+        let one = Point {
+            x: a[0] * x + a[1] * y + a[2] * z + a[3], y: a[4] * x + a[5] * y + a[6] * z + a[7], z: a[8] * x + a[9] * y + a[10] * z + a[11]
+            p: a[0] * i + a[1] * j + a[2] * k, q: a[4] * i + a[5] * j + a[6] * k, r: a[8] * i + a[9] * j + a[10] * k
+        }
+        p.points.push(one)
+        p.corners.push(corner(one, rough, w, h, s))
+    }
+    for e in 0..m.edge.len() / 2 {
+        let (a, b) = (p.points[m.edge[e * 2]], p.points[m.edge[e * 2 + 1]])
+        let half = Point { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, z: (a.z + b.z) * 0.5, p: a.p + b.p, q: a.q + b.q, r: a.r + b.r }
+        p.corners.push(corner(half, rough, w, h, s))
+    }
+    for t in 0..m.tri.len() / 3 {
+        let a = p.corners[base + m.tri[t * 3]]
+        let b = p.corners[base + m.tri[t * 3 + 1]]
+        let c = p.corners[base + m.tri[t * 3 + 2]]
+        let faces = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0.0
+        p.front.push(faces)
+        // Depth first, then the triangle's number, so equal depths never swap.
+        if faces { p.order.push((((a.z + b.z + c.z) / 3.0 + 4.0) * 100_000_000.0).to_u64() * 65536 + first + t) }
+    }
+}
+
+fn shade(of: Vec<ui.Color>, light: f32) -> ui.Color {
+    of[std.num.min<u64>((light * (LEVELS - 1).to_f32() / BRIGHT).to_u64(), LEVELS - 1)]
+}
+
+fn Picture.hands(mut p: Picture, m: Model, s: Shown) {
+    p.corners.clear()
+    p.front.clear()
+    p.order.clear()
+    p.tris.clear()
+    if !s.live {
+        let t = if s.dark { DARK } else { BLUE }
+        p.faint = shades(0.6652, 0.6652, 0.6652, .Some(t.ground))
+    }
+    let per = m.tri.len() / 3
+    p.add(m, s.control, CONTROL, 0.7, 0, s.w, s.h)
+    let count = p.corners.len()
+    p.add(m, s.predicted, PREDICTED, 1.0, per, s.w, s.h)
+    p.order.sort()
+    for i in 0..p.order.len() {
+        let n = p.order[i] % 65536
+        let (t, base, own) = if n < per { (n, 0u64, 0u64) } else { (n - per, count, per) }
+        let a = p.corners[base + m.tri[t * 3]]
+        let b = p.corners[base + m.tri[t * 3 + 1]]
+        let c = p.corners[base + m.tri[t * 3 + 2]]
+        // A side whose neighbour faces away is on the outline, and only that one is smoothed.
+        let ab = if p.front[own + m.next[t * 3]] { ui.engine.TRI_SHARP_AB } else { 0u32 }
+        let bc = if p.front[own + m.next[t * 3 + 1]] { ui.engine.TRI_SHARP_BC } else { 0u32 }
+        let ca = if p.front[own + m.next[t * 3 + 2]] { ui.engine.TRI_SHARP_CA } else { 0u32 }
+        let (ka, kb, kc) = if n < per {
+            (shade(p.skin, a.light), shade(p.skin, b.light), shade(p.skin, c.light))
+        } else if s.live {
+            (shade(p.grey, a.light), shade(p.grey, b.light), shade(p.grey, c.light))
+        } else {
+            (shade(p.faint, a.light), shade(p.faint, b.light), shade(p.faint, c.light))
+        }
+        p.tris.push(ui.engine.tri_inst(a.x, a.y, b.x, b.y, c.x, c.y, ka, kb, kc, 1.0, ui.engine.NO_CLIP, ab | bc | ca))
+    }
+}
+
+/// Takes over what to show. False if nothing changed.
+pub fn Picture.update(mut p: Picture, m: Model, move s: Shown) -> bool {
+    let hands = true
+    if p.last is .Some(l) {
+        if l == s { return false }
+        hands = l.control != s.control || l.predicted != s.predicted || l.live != s.live || l.dark != s.dark || l.w != s.w || l.h != s.h
+    }
+    if hands { p.hands(m, s) }
+    p.last = .Some(move s)
+    true
+}
+
+/// "TwoFingerPinch" as "Two Finger Pinch".
+pub fn spaced(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if i > 0 && c >= 'A' && c <= 'Z' { out.push(" ") }
+        out.push(name[i..i + 1])
+    }
+    out
+}
+
+/// What to do in a state of the control hand.
+fn word(state: str) -> str {
+    match state { "closing" => "Close", "opening" => "Open", "resting" => "Rest", "waiting" => "Ready", _ => "Hold" }
+}
+
+fn bold(mut v: ui.View<Msg>, size: f32, c: Rgb) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_SEMIBOLD), color: .Some(c.ink()) })
+}
+
+fn key(mut v: ui.View<Msg>, caps: str, what: str, t: Theme, k: f32) {
+    let (text, small) = (bold(mut v, 19.0 * k, t.soft), bold(mut v, 16.0 * k, t.ink))
+    let cap = v.style(ui.Style { bg: .Some(t.track.ink()), radius: 7.0 * k })
+    v.row(what, ui.Box { w: .Hug, gap: 8.0 * k, align: .Center }) { mut v =>
+        for c in caps.split(" ") {
+            v.row(c, ui.Box { w: .Hug, h: .Fixed { pt: 32.0 * k }, min_w: 32.0 * k, align: .Center, justify: .Center, pad: ui.Insets.xy(9.0 * k, 0.0), style: cap }) { mut v => v.text("t", c, small) }
+        }
+        v.text("w", what, text)
+    }
+}
+
+pub fn draw(p: Picture, mut v: ui.View<Msg>) {
+    let .Some(s) = p.last else { return }
+    let t = if s.dark { DARK } else { BLUE }
+    let size = size_of(s.w, s.h)
+    let k = size / 720.0
+    let back = v.style(ui.Style { bg: .Some(t.ground.ink()) })
+    // The text stands in the same 16:9 as the hands.
+    let (side, above) = ((s.w - size * 16.0 / 9.0) * 0.5 + 44.0 * k, (s.h - size) * 0.5 + 28.0 * k)
+    v.col("window", ui.Box { h: .Fill, justify: .SpaceBetween, pad: ui.Insets.xy(side, above), style: back }) { mut v =>
+        v.tris(p.tris.view_of())
+        v.key(.Char { ch: 98 }, ui.Mods {}, Msg.Background)
+        v.key(.Left, ui.Mods {}, Msg.Press { key: .Left })
+        v.key(.Right, ui.Mods {}, Msg.Press { key: .Right })
+        v.key(.Down, ui.Mods {}, Msg.Press { key: .Down })
+        v.key(.Up, ui.Mods {}, Msg.Press { key: .Up })
+        v.key(.Space, ui.Mods {}, Msg.Press { key: .Space })
+        // Below this size nobody can read it.
+        if !p.plain && size >= 200.0 {
+            v.row("top", ui.Box { gap: 88.0 * k }) { mut v => copy(mut v, s, t, k, size); prediction(mut v, s, t, k) }
+            foot(mut v, p, s, t, k)
+        }
+    }
+}
+
+fn copy(mut v: ui.View<Msg>, s: Shown, t: Theme, k: f32, size: f32) {
+    let (small, name) = (bold(mut v, 19.0 * k, t.soft), bold(mut v, 42.0 * k, t.ink))
+    let now = bold(mut v, 26.0 * k, if s.streamed || s.state == "waiting" { t.soft } else { t.skin })
+    let (track, over) = (v.style(ui.Style { bg: .Some(t.track.ink()), radius: 4.0 * k }), v.style(ui.Style { bg: .Some(t.skin.ink()), radius: 4.0 * k }))
+    v.col("copy", ui.Box { gap: 6.0 * k }) { mut v =>
+        v.text("what", "Copy this hand", small)
+        v.row("now", ui.Box { justify: .SpaceBetween, align: .Baseline }) { mut v =>
+            v.text("name", if s.streamed { "Streamed Pose" } else { spaced(s.movement) }, name)
+            v.text("word", if s.streamed { "Live" } else { word(s.state) }, now)
+        }
+        // Each part of the bar is as long as its phase lasts. A phase without time has none.
+        let (parts, total) = (0u64, 0.0f32)
+        for i in 0..4u64 { if s.spans[i] > 0.0 { parts += 1; total += s.spans[i] } }
+        let room = size * 8.0 / 9.0 - 88.0 * k - (parts - 1).to_f32() * 6.0 * k
+        v.row("bar", ui.Box { gap: 6.0 * k, pad: ui.Insets { left: 0.0, top: 8.0 * k, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in 0..4u64 {
+                if s.spans[i] > 0.0 {
+                    let long = room * s.spans[i] / total
+                    v.col_ix(i, ui.Box { w: .Fixed { pt: long }, h: .Fixed { pt: 8.0 * k }, style: track }) { mut v =>
+                        if s.done[i] > 0.0 { v.col("done", ui.Box { w: .Fixed { pt: long * s.done[i] }, h: .Fixed { pt: 8.0 * k }, style: over }) { mut _v => {} } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn prediction(mut v: ui.View<Msg>, s: Shown, t: Theme, k: f32) {
+    let (small, now) = (bold(mut v, 19.0 * k, t.soft), bold(mut v, 26.0 * k, t.grey))
+    v.col("prediction", ui.Box { gap: 12.0 * k }) { mut v =>
+        v.text("what", "Prediction", small)
+        v.text("live", if s.live { "Live" } else { "No signal yet" }, now)
+    }
+}
+
+fn foot(mut v: ui.View<Msg>, p: Picture, s: Shown, t: Theme, k: f32) {
+    let small = bold(mut v, 19.0 * k, t.soft)
+    v.row("foot", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+        if s.session {
+            v.text("session", "Recording. MyoGestic moves the hand.", small)
+        } else {
+            v.row("keys", ui.Box { w: .Hug, gap: 24.0 * k, align: .Center }) { mut v =>
+                key(mut v, "← →", "Choose", t, k)
+                key(mut v, "↓", "Start", t, k)
+                key(mut v, "↑", "Stop", t, k)
+                key(mut v, "Space", "Freeze", t, k)
+                key(mut v, "B", if s.dark { "Blue" } else { "Dark" }, t, k)
+            }
+        }
+        v.image("logo", ui.Size { w: 239.0 * k, h: 48.0 * k }, p.logo)
+        v.describe_image("n-squared lab and FAU")
+    }
+}

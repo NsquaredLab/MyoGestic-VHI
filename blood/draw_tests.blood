@@ -1,0 +1,107 @@
+namespace vhi
+
+test "names are spaced" {
+    assert spaced("TwoFingerPinch") == "Two Finger Pinch"
+    assert spaced("Rest") == "Rest"
+}
+
+fn resting(w: f32, h: f32) -> Shown {
+    Shown { control: standard([0.0; 9]), predicted: standard([0.0; 9]), movement: "Rest", state: "waiting", live: true, w, h }
+}
+
+@tag("files")
+test "the same pose draws nothing new" {
+    provide { std.sys.Host } {
+        let (m, p) = (model()?, Picture.new())
+        assert p.update(m, resting(1280.0, 720.0))
+        assert !p.update(m, resting(1280.0, 720.0))
+        let moved = resting(1280.0, 720.0)
+        moved.predicted = standard(one(2, 0.01))
+        assert p.update(m, moved)
+        let renamed = resting(1280.0, 720.0)
+        renamed.predicted = standard(one(2, 0.01))
+        renamed.state = "closing"
+        assert p.update(m, renamed)
+        let dark = resting(1280.0, 720.0)
+        dark.dark = true
+        assert p.update(m, dark)
+        assert p.update(m, resting(1281.0, 720.0))
+    }
+}
+
+@tag("files")
+test "an empty window draws nothing and recovers" {
+    provide { std.sys.Host } {
+        let (m, p) = (model()?, Picture.new())
+        let _ = p.update(m, resting(0.0, 0.0))
+        assert p.tris.len() == 0
+        let _ = p.update(m, resting(1.0, 1.0))
+        let _ = p.update(m, resting(1280.0, 720.0))
+        assert p.tris.len() > 10_000
+    }
+}
+
+/// How high the control hand is, after checking that both hands are inside the window.
+fn control_height(m: Model, mut p: Picture, w: f32, h: f32) -> f32 {
+    let _ = p.update(m, resting(w, h))
+    let (top, bottom) = (h, 0.0f32)
+    for i in 0..p.corners.len() {
+        let c = p.corners[i]
+        assert c.x >= 0.0 && c.x <= w && c.y >= 0.0 && c.y <= h
+        if i < p.corners.len() / 2 {
+            top = std.num.min<f32>(top, c.y)
+            bottom = std.num.max<f32>(bottom, c.y)
+        }
+    }
+    bottom - top
+}
+
+@tag("files")
+test "both hands always fit" {
+    provide { std.sys.Host } {
+        let (m, p) = (model()?, Picture.new())
+        let normal = control_height(m, mut p, 1280.0, 720.0)
+        assert normal > 100.0
+        assert std.f32.abs(control_height(m, mut p, 2000.0, 720.0) - normal) < 0.01
+        assert control_height(m, mut p, 700.0, 720.0) < normal
+    }
+}
+
+@tag("files")
+test "every pose and size draws" {
+    provide { std.sys.Host } {
+        let (m, p) = (model()?, Picture.new())
+        for i in 0..60u64 {
+            let s = resting(200.0 + i.to_f32() * 37.0, 150.0 + i.to_f32() * 11.0)
+            let v: [f32; 9] = [0.0; 9]
+            for k in 0..9u64 { v[k] = std.f32.sin((i * (k + 3)).to_f32()) }
+            s.predicted = standard(v)
+            s.control = builtin(MOVEMENTS[i % 17], 1.0)
+            let _ = p.update(m, s.clone())
+            assert p.tris.len() > 10_000
+        }
+    }
+}
+
+test "the phases have short names" {
+    assert word("closing") == "Close"
+    assert word("frozen") == "Hold"
+    assert word("waiting") == "Ready"
+}
+
+@tag("files")
+test "without a prediction the right hand fades" {
+    provide { std.sys.Host } {
+        let (m, p) = (model()?, Picture.new())
+        let s = resting(1280.0, 720.0)
+        let _ = p.update(m, s.clone())
+        let bright = p.tris.clone()
+        s.live = false
+        assert p.update(m, s)
+        assert p.tris.len() == bright.len()
+        let changed = 0u64
+        for i in 0..bright.len() { if (p.tris[i].ink_a != bright[i].ink_a).any() { changed += 1 } }
+        // One hand of two.
+        assert changed > bright.len() / 3 && changed < bright.len() * 2 / 3
+    }
+}

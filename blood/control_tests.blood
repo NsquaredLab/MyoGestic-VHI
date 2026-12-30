@@ -221,3 +221,28 @@ test "a cycle lasts as long as it was set to" {
     for _ in 0..290u64 { c.step(0.07, false) }
     assert std.f32.abs(published(c.pose())[2] - 0.454) < 0.01
 }
+
+test "the bar follows the phases" {
+    let c = ControlHand.new()
+    assert c.spans() == [2.0, 1.0, 2.0, 1.0]
+    assert c.done() == [0.0; 4]
+    assert c.set_movement("Index", true)
+    run(mut c, 1.0, false)
+    assert std.f32.abs(c.done()[0] - 0.5) < 0.01
+    run(mut c, 1.5, false)
+    let d = c.done()
+    assert d[0] == 1.0 && std.f32.abs(d[1] - 0.5) < 0.01 && d[2] == 0.0
+    run(mut c, 3.0, false)
+    let e = c.done()
+    assert e[2] == 1.0 && std.f32.abs(e[3] - 0.5) < 0.01
+    assert c.set_movement("Fist", false)
+    assert c.done() == [0.0; 4]
+}
+
+test "no pause, no bar for it" {
+    let c = ControlHand.new()
+    assert c.start_trajectory("Index", 1.0, 0.0, 0.0)
+    run(mut c, 0.5, false)
+    assert c.spans() == [1.0, 0.0, 1.0, 0.0]
+    assert std.f32.abs(c.done()[0] - 0.5) < 0.01
+}
