@@ -1,9 +1,14 @@
 """Starting and ending the program. Every test here runs a program of its own."""
 
+import os
+import re
+import shutil
 import signal
 import time
 
 import grpc
+import pytest
+from conftest import REPO
 
 
 def manifest(v2_pb2):
@@ -29,3 +34,28 @@ def test_it_ends_cleanly_and_starts_again(launch, v2_pb2):
         assert len(manifest(v2_pb2).capabilities) == 19
         stop(proc)
         assert proc.returncode == 0, proc.log.read_text()[-2000:]
+
+
+def test_by_itself_it_searches_only_this_computer(launch, tmp_path):
+    """Without this a search goes out over every network interface, which has crashed Macs."""
+    # Safe also if VHI's own setting fails: this copy keeps the search on this computer too.
+    copy = shutil.copy(REPO / "tests" / "lsl_api.cfg", tmp_path / "from_outside.cfg")
+    env = {k: v for k, v in os.environ.items() if k != "VHI_LSLAPICFG"} | {"LSLAPICFG": str(copy)}
+    proc = launch(env=env)
+    end = time.monotonic() + 5.0
+    loaded = None
+    while not loaded and time.monotonic() < end:
+        time.sleep(0.1)
+        loaded = re.search(r"Configuration loaded from (.+)", proc.log.read_text())
+    assert loaded, proc.log.read_text()[-2000:]
+    ours = loaded[1].strip()
+    assert ours != str(copy)
+    assert "ResolveScope = machine" in open(ours).read()
+
+
+@pytest.mark.parametrize("seconds", [0.3, 2.0, 7.0])
+def test_it_ends_cleanly_while_searching(launch, seconds):
+    proc = launch()
+    time.sleep(seconds)
+    assert stop(proc) < 5.0
+    assert proc.returncode == 0, proc.log.read_text()[-2000:]

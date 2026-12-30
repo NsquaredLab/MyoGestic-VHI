@@ -2,14 +2,22 @@
 namespace vhi
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.mem.Arena, Lsl, CEnv } {
+        // Before anything of liblsl runs, or it searches the whole network.
+        let wrote = use_settings("127.0.0.1") catch {
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("LSL settings: the path can't be used"); return 2 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("LSL settings: can't write $path"); return 2 }
+        }
+        defer { if wrote is .Some(path) { std.sys.Fs.remove(path) ?? () } }
         let watcher = std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int]) catch { _ => return 2 }
         defer { std.sys.Signals.close(move watcher) ?? () }
         let board = std.sync.Mutex.new(Board { stop: false })
+        let slots = Slots.new()
         let code = 0u8
         scope {
+            let search = fork { searcher(slots) }
             let task = fork {
-                let c = clock(board)
+                let c = clock(board, slots)
                 board.with { mut b => { b.stop = true } }
                 c
             }
@@ -18,6 +26,8 @@ pub fn main() -> u8 {
                 if got is .Some(_) { board.with { mut b => { b.stop = true } } }
             }
             code = std.tasks.Task.join_ok(move task)
+            std.sync.Atomic.store(slots.stop, true, .Release)
+            std.tasks.Task.join_ok(move search)
         }
         let _ = std.sync.Mutex.into_inner(move board)
         code

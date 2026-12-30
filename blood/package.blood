@@ -14,4 +14,10 @@ Package {
         Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
         Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
+    ffi: Ffi {
+        symbols: ["lsl_*", "setenv", "_putenv_s"]
+        macos: Link { libs: ["lsl"], lib_dirs: ["lib"], ld_flags: ["-Wl,-rpath,@executable_path"] }
+        linux: Link { libs: ["lsl"], lib_dirs: ["lib"] }
+        windows: Link { libs: ["lsl"], lib_dirs: ["lib"] }
+    }
 }

@@ -1,0 +1,17 @@
+LIBRARY lsl.dll
+EXPORTS
+lsl_append_child
+lsl_append_child_value
+lsl_create_inlet
+lsl_create_outlet
+lsl_create_streaminfo
+lsl_destroy_inlet
+lsl_destroy_outlet
+lsl_destroy_streaminfo
+lsl_get_channel_count
+lsl_get_desc
+lsl_get_name
+lsl_open_stream
+lsl_pull_sample_f
+lsl_push_sample_f
+lsl_resolve_all

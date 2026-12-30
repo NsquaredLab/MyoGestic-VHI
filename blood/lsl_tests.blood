@@ -1,0 +1,18 @@
+namespace vhi
+
+test "the search stays on this computer" {
+    assert settings("127.0.0.1")?.contains("ResolveScope = machine")
+    assert settings("127.0.0.1")?.contains("IPv6 = disable")
+    assert settings("lab-pc.local")?.contains("KnownPeers = {lab-pc.local}")
+}
+
+test "a peer is a name or an address and nothing else" {
+    let bad = try { let _ = settings("lab pc}")?; false } catch { std.Malformed { .. } => true }
+    assert bad
+}
+
+test "a search that finds nothing waits longer each time" {
+    assert next_wait(5.0, false) == 10.0
+    assert next_wait(20.0, false) == 30.0
+    assert next_wait(30.0, true) == 5.0
+}
