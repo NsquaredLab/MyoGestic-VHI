@@ -1,0 +1,225 @@
+/// gRPC on 127.0.0.1: connections, calls and answers. Knows nothing about what a call means.
+///
+/// Blood's generated gRPC server can't answer a call later, which `SweepControl` needs, and its
+/// socket type can wait for one client while others are due. So this reads and writes the sockets
+/// itself, never waits for one of them, and leaves the protocol to `http.H2Conn` and `grpc`.
+namespace vhi
+
+/// Connections kept at once. MyoGestic uses one.
+const ROOM: u64 = 32
+const MAX_MESSAGE: u64 = 65_536
+/// More unsent answers than this, and the client isn't reading them.
+const MAX_UNSENT: u64 = 1_048_576
+
+/// One request that is waiting for its answer.
+pub struct Call {
+    /// The connection. A number is never used twice.
+    peer: u64
+    stream: u32
+    path: str
+    body: Vec<u8>
+    /// When the client stops waiting, on `std.sys.Clock.now`'s scale.
+    due: u64
+}
+
+struct Peer {
+    id: u64
+    fd: std.os.Fd
+    conn: http.H2Conn
+    rx: std.bytes.Bytes
+    tx: std.bytes.Bytes
+    /// Streams with a call that isn't answered yet.
+    open: Vec<u32>
+    calls: u64
+    heard: u64
+    bad: bool
+}
+
+pub struct Remote {
+    listener: std.os.Fd
+    poll: std.sys.Poller
+    events: Vec<std.sys.PollEvent>
+    peers: Vec<Peer>
+    next_id: u64
+}
+
+/// Reads the one message of a request. `peer` and `stream` stay 0.
+pub fn decode(m: http.H2Message, now: u64) -> Call fails { grpc.Status } {
+    let head = grpc.parse_request_headers(m.headers)?
+    let got: Vec<Vec<u8>> = []
+    let d = grpc.Deframer.new(head.encoding, grpc.EnvelopeLimits { max_recv_message_bytes: MAX_MESSAGE })
+    d.feed(m.body.view_of(), mut got)?
+    d.finish()?
+    if got.len() != 1 { fail grpc.Status.internal("a request is exactly one message") }
+    let due = match head.timeout_ns { .Some(t) => now.saturating_add(t), .None => std.u64.MAX }
+    Call { peer: 0, stream: 0, path: head.path, body: got[0].clone(), due }
+}
+
+pub fn Remote.open(port: u16) -> Remote needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let listener = http.listen(port)?
+    errdefer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let poll = std.sys.Poll.open()?
+    std.sys.Poll.register_fd(mut poll, listener.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    Remote { listener: move listener, poll: move poll, events: [], peers: [], next_id: 1 }
+}
+
+fn close_peer(move p: Peer) needs { std.sys.Net } {
+    let Peer { fd, .. } = p
+    std.sys.Net.close_quiet(move fd)
+}
+
+pub fn Remote.close(move r: Remote) needs { std.sys.Net, std.sys.Poll } {
+    let Remote { listener, poll, peers, .. } = r
+    std.Vec.drain_with(move peers) { move p => close_peer(move p) }
+    std.sys.Poll.close(mut poll) ?? ()
+    std.sys.Net.close_quiet(move listener)
+}
+
+fn Remote.drop_peer(mut r: Remote, i: u64) needs { std.sys.Net, std.sys.Poll } {
+    std.sys.Poll.deregister_fd(mut r.poll, r.peers[i].fd.borrow()) ?? ()
+    let p = r.peers.swap_remove(i) catch { _ => return }
+    close_peer(move p)
+}
+
+fn Remote.drop_bad(mut r: Remote) needs { std.sys.Net, std.sys.Poll } {
+    let i = 0u64
+    while i < r.peers.len() {
+        if r.peers[i].bad { r.drop_peer(i) } else { i += 1 }
+    }
+}
+
+/// The connection to give up for a new one: none with an open call, first those that never
+/// completed a call, then the one silent longest.
+fn Remote.spare(r: Remote) -> Option<u64> {
+    let best: Option<u64> = .None
+    for i in 0..r.peers.len() {
+        if r.peers[i].open.len() > 0 { continue }
+        let better = match best {
+            .None => true,
+            .Some(b) => {
+                let (new, old) = (r.peers[i].calls == 0, r.peers[b].calls == 0)
+                if new != old { new } else { r.peers[i].heard < r.peers[b].heard }
+            }
+        }
+        if better { best = .Some(i) }
+    }
+    best
+}
+
+fn Remote.accept(mut r: Remote, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    loop {
+        let fd = std.sys.Net.accept_nonblocking(r.listener) catch { _ => return }
+        if r.peers.len() >= ROOM {
+            match r.spare() {
+                .Some(i) => r.drop_peer(i),
+                .None => { std.sys.Net.close_quiet(move fd); return }
+            }
+        }
+        let id = r.next_id
+        r.next_id += 1
+        std.sys.Poll.register_fd(mut r.poll, fd.borrow(), std.sys.Token { raw: id }, std.sys.Interest.of(.Readable)) catch {
+            _ => { std.sys.Net.close_quiet(move fd); return }
+        }
+        let tx = std.bytes.Bytes.new()
+        // The limit is above MAX_MESSAGE, so a message a little too long gets a proper gRPC answer.
+        let conn = http.H2Conn.open(.Server, http.H2Config { max_streams: 32, max_body: 131_072 }, mut tx)
+        r.peers.push(Peer { id, fd: move fd, conn: move conn, rx: std.bytes.Bytes.new(), tx: move tx, open: [], calls: 0, heard: now, bad: false })
+    }
+}
+
+fn Peer.refuse(mut p: Peer, stream: u32, status: grpc.Status) {
+    http.H2Conn.respond(mut p.conn, stream, http.H2Message { headers: grpc.trailers_only_headers(status, grpc.Metadata.new()) }, mut p.tx) catch {
+        _ => { p.bad = true }
+    }
+}
+
+fn Peer.done(mut p: Peer, stream: u32) -> bool {
+    for i in 0..p.open.len() {
+        if p.open[i] == stream { let _ = p.open.swap_remove(i) ?? 0; return true }
+    }
+    false
+}
+
+/// Takes what has arrived, without waiting for more.
+fn Peer.read(mut p: Peer, now: u64, mut calls: Vec<Call>) needs { std.sys.Net } {
+    p.rx.clear()
+    let n = std.sys.Net.recv_upto(p.fd, mut p.rx, 65_536) catch {
+        e => { if !(e.kind is .WouldBlock) { p.bad = true }; return }
+    }
+    if n == 0 { p.bad = true; return }
+    p.heard = now
+    let at = 0u64
+    while at < p.rx.len() && !p.bad {
+        let event: Option<http.H2Event> = http.H2Conn.receive(mut p.conn, p.rx.view_of(), mut at, mut p.tx) catch {
+            _ => { p.bad = true; .None }
+        }
+        match event {
+            .Some(.Message { stream, message }) => match try decode(message, now) {
+                .Ok(c) => { p.open.push(stream); calls.push(Call { peer: p.id, stream, ..c }) }
+                .Err(s) => p.refuse(stream, s),
+            },
+            .Some(.Reset { stream, .. }) => { let _ = p.done(stream) }
+            _ => (),
+        }
+    }
+}
+
+/// Waits for calls: returns as soon as some have come, and at `until` at the latest.
+pub fn Remote.wait(mut r: Remote, until: u64) -> Vec<Call> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let calls: Vec<Call> = []
+    loop {
+        let now = std.sys.Clock.now()
+        r.events.clear()
+        let _ = std.sys.Poll.wait(mut r.poll, mut r.events, .Some(if now < until { until - now } else { 0 })) ?? 0
+        now = std.sys.Clock.now()
+        if r.events.len() > 0 {
+            r.accept(now)
+            for i in 0..r.peers.len() { r.peers[i].read(now, mut calls) }
+            r.drop_bad()
+        }
+        if calls.len() > 0 || now >= until { return calls }
+    }
+}
+
+fn Remote.find(r: Remote, c: Call) -> Option<u64> {
+    for i in 0..r.peers.len() {
+        if r.peers[i].id == c.peer {
+            for s in r.peers[i].open { if s == c.stream { return .Some(i) } }
+        }
+    }
+    .None
+}
+
+/// Whether nobody is waiting for this call any more: cancelled, disconnected or too late.
+pub fn Remote.gone(r: Remote, c: Call, now: u64) -> bool { now >= c.due || r.find(c) is .None }
+
+pub fn Remote.answer(mut r: Remote, c: Call, body: [u8]) {
+    let .Some(i) = r.find(c) else { return }
+    let _ = r.peers[i].done(c.stream)
+    let framed = grpc.frame_message(body, .Identity, grpc.EnvelopeLimits.default()) catch { s => { r.peers[i].refuse(c.stream, s); return } }
+    http.H2Conn.respond(mut r.peers[i].conn, c.stream, http.H2Message {
+        headers: grpc.response_headers(.Identity, grpc.Metadata.new())
+        body: move framed
+        trailers: grpc.response_trailers(grpc.Status.ok(), grpc.Metadata.new())
+    }, mut r.peers[i].tx) catch { _ => { r.peers[i].bad = true } }
+}
+
+pub fn Remote.refuse(mut r: Remote, c: Call, status: grpc.Status) {
+    let .Some(i) = r.find(c) else { return }
+    let _ = r.peers[i].done(c.stream)
+    r.peers[i].refuse(c.stream, status)
+}
+
+/// Sends what the sockets take now. The rest goes with the next call of this.
+pub fn Remote.send(mut r: Remote) needs { std.sys.Net, std.sys.Poll } {
+    for i in 0..r.peers.len() {
+        if r.peers[i].tx.len() == 0 { continue }
+        let n = std.sys.Net.send_from(r.peers[i].fd, r.peers[i].tx, 0) catch {
+            e => { if !(e.kind is .WouldBlock) { r.peers[i].bad = true }; 0 }
+        }
+        r.peers[i].tx.consume(n)
+        if r.peers[i].tx.len() > MAX_UNSENT { r.peers[i].bad = true }
+    }
+    r.drop_bad()
+}

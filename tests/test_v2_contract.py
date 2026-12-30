@@ -650,8 +650,7 @@ def control_inlet(vhi_process):
     """An open inlet on VHI_Control, or a skip if pylsl/the outlet is unavailable."""
     pylsl = pytest.importorskip("pylsl", reason="the direction anchor reads VHI_Control")
     streams = [s for s in pylsl.resolve_streams(wait_time=8.0) if s.name() == "VHI_Control"]
-    if not streams:
-        pytest.skip("VHI_Control did not resolve")
+    assert streams, "VHI_Control did not resolve"
     inlet = pylsl.StreamInlet(streams[0])
     try:
         yield inlet

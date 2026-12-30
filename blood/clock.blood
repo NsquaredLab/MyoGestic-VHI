@@ -1,0 +1,36 @@
+/// The 60 Hz task, and what it shares with the window.
+namespace vhi
+
+pub const PORT: u16 = 50051
+/// 1/60 s in nanoseconds.
+pub const TURN: u64 = 16_666_667
+
+/// What the clock and the window tell each other. Held only while copying.
+pub struct Board { stop: bool }
+
+/// When the turn after the one due at `due` is due. After a pause above 0.1 s, for example because
+/// the computer slept, the turns start again from now instead of catching up.
+pub fn next_due(due: u64, now: u64) -> u64 {
+    if now > due + 100_000_000 { now + TURN } else { due + TURN }
+}
+
+/// Runs until `Board.stop` is set. Returns the program's exit code.
+pub fn clock(board: std.sync.Mutex<Board>) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+    let remote = Remote.open(PORT) catch {
+        _ => {
+            std.sys.Stdio.eprintln("Port $PORT is taken. Is another Virtual Hand Interface running?")
+            return 1
+        }
+    }
+    defer Remote.close(move remote)
+    let due = std.sys.Clock.now() + TURN
+    loop {
+        for c in remote.wait(due) { serve(mut remote, c) }
+        remote.send()
+        let now = std.sys.Clock.now()
+        if now >= due {
+            due = next_due(due, now)
+            if board.with({ b => b.stop }) { return 0 }
+        }
+    }
+}

@@ -1,0 +1,25 @@
+/// The Virtual Hand Interface.
+namespace vhi
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let watcher = std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int]) catch { _ => return 2 }
+        defer { std.sys.Signals.close(move watcher) ?? () }
+        let board = std.sync.Mutex.new(Board { stop: false })
+        let code = 0u8
+        scope {
+            let task = fork {
+                let c = clock(board)
+                board.with { mut b => { b.stop = true } }
+                c
+            }
+            while !board.with({ b => b.stop }) {
+                let got = std.sys.Signals.wait(watcher, .Some(50_000_000)) catch { _ => .None }
+                if got is .Some(_) { board.with { mut b => { b.stop = true } } }
+            }
+            code = std.tasks.Task.join_ok(move task)
+        }
+        let _ = std.sync.Mutex.into_inner(move board)
+        code
+    }
+}
