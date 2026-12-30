@@ -140,9 +140,11 @@ def test_an_unknown_option_is_refused():
 
 @pytest.mark.parametrize("name", ["hand.bin", "logo.png"])
 def test_a_missing_file_is_named(tmp_path, name):
-    folder = shutil.copytree(VHI_BIN.parent, tmp_path / "vhi")
-    (folder / name).unlink()
-    assert name in refused(binary=folder / VHI_BIN.name)
+    # In the Mac app the files are in Resources, beside the program's folder.
+    root = VHI_BIN.parent.parent if VHI_BIN.parent.name == "MacOS" else VHI_BIN.parent
+    copy = shutil.copytree(root, tmp_path / "vhi")
+    next(copy.rglob(name)).unlink()
+    assert name in refused(binary=copy / VHI_BIN.relative_to(root))
 
 
 @pytest.mark.skipif(sys.platform == "linux", reason="nothing closes a window there from outside")

@@ -29,4 +29,5 @@ docs/**/*.import
 
 # Local export output
 /dist/
+/blood/dist/
 /publish/
