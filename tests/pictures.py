@@ -2,6 +2,7 @@
 
 DIR holds rest.png, fist.png, pinch.png and pointing.png. Exits 0 when all of them match.
 Each half of the picture holds one hand and is judged on its own, so a missing hand fails.
+A hole of a single pixel inside a hand fails too.
 
 `--inside` leaves out 2 pixels along both outlines. Linux needs it: Blood doesn't smooth them there.
 """
@@ -45,13 +46,26 @@ def judge(old: np.ndarray, new: np.ndarray, inside: bool) -> tuple[float, float,
     return both.sum() / (a | b).sum(), float(np.median(off)), float((off > 30).mean())
 
 
+def holes(image: np.ndarray) -> int:
+    """Single pixels where the background shows through a hand."""
+    off = np.abs(image - image[5, 5]).max(2)
+    # Above 30 leaves out the smoothed pixels of an outline.
+    hand = np.pad(off > 30, 1)
+    around = hand[:-2, 1:-1] & hand[2:, 1:-1] & hand[1:-1, :-2] & hand[1:-1, 2:]
+    return int((around & (off <= 12)).sum())
+
+
 def main(folder: str, inside: bool) -> int:
     bad = 0
     for name in ("rest", "fist", "pinch", "pointing"):
         saved = SAVED / f"{name}.png"
         old = load(saved)
         height, width = old.shape[:2]
-        new = load(pathlib.Path(folder) / f"{name}.png", (width, height))
+        path = pathlib.Path(folder) / f"{name}.png"
+        new = load(path, (width, height))
+        if found := holes(load(path)):
+            bad += 1
+            print(f"BAD {name:8} {found} holes")
         for side, half in (("left", np.s_[:, : width // 2]), ("right", np.s_[:, width // 2 :])):
             overlap, typical, far = judge(old[half], new[half], inside)
             ok = overlap >= 0.998 and typical <= 2 and far <= 0.005

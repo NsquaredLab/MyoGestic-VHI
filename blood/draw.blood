@@ -46,12 +46,21 @@ const DARK: Theme = Theme {
 /// A corner on the screen. `z` grows towards the camera.
 @derive(Copy) struct Corner { x: f32, y: f32, z: f32, light: f32 }
 
+/// The same corner a little farther from the middle of its triangle.
+fn Corner.grown(c: Corner, x: f32, y: f32) -> Corner {
+    let (dx, dy) = (c.x - x, c.y - y)
+    let k = GROW / std.num.max<f32>(std.f32.sqrt(dx * dx + dy * dy), GROW)
+    Corner { x: c.x + dx * k, y: c.y + dy * k, z: c.z, light: c.light }
+}
+
 /// A skinned vertex: its place and its normal.
 @derive(Copy) struct Point { x: f32, y: f32, z: f32, p: f32, q: f32, r: f32 }
 
 const LEVELS: u64 = 1024
 /// The light of the last shade.
 const BRIGHT: f32 = 2.0
+/// How far each corner of a triangle is moved outwards, in points.
+const GROW: f32 = 0.05
 
 pub struct Picture {
     last: Option<Shown>
@@ -189,9 +198,10 @@ fn Picture.hands(mut p: Picture, m: Model, s: Shown) {
     for i in 0..p.order.len() {
         let n = p.order[i] % 65536
         let (t, base, own) = if n < per { (n, 0u64, 0u64) } else { (n - per, count, per) }
-        let a = p.corners[base + m.tri[t * 3]]
-        let b = p.corners[base + m.tri[t * 3 + 1]]
-        let c = p.corners[base + m.tri[t * 3 + 2]]
+        let (a, b, c) = (p.corners[base + m.tri[t * 3]], p.corners[base + m.tri[t * 3 + 1]], p.corners[base + m.tri[t * 3 + 2]])
+        // Windows works out a pixel's place anew in each triangle, so neighbours have to overlap a little.
+        let (x, y) = ((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0)
+        let (a, b, c) = (a.grown(x, y), b.grown(x, y), c.grown(x, y))
         // A side whose neighbour faces away is on the outline, and only that one is smoothed.
         let ab = if p.front[own + m.next[t * 3]] { ui.engine.TRI_SHARP_AB } else { 0u32 }
         let bc = if p.front[own + m.next[t * 3 + 1]] { ui.engine.TRI_SHARP_BC } else { 0u32 }
