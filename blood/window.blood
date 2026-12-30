@@ -44,6 +44,7 @@ pub fn Screen.poll(mut s: Screen, ms: u64) -> bool needs { ui.WindowHost } {
 /// Draws if something changed. True if it did.
 pub fn Screen.show(mut s: Screen) -> bool needs { ui.WindowHost } {
     let kind = s.scene.step_host_with(s.picture, mut s.window, draw)
+    s.picture.place(mut s.window)
     let waits = !(kind is .Idle) || s.window.has_pending_submit()
     if waits { let _ = s.window.present(mut s.scene, kind, s.scene.wants_frame()) }
     waits

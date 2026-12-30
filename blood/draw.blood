@@ -75,15 +75,19 @@ pub struct Picture {
     corners: Vec<Corner>
     front: Vec<bool>
     order: Vec<u64>
-    skin: Vec<ui.Color>
-    grey: Vec<ui.Color>
-    faint: Vec<ui.Color>
+    /// Colours by light, as the graphics chip takes them.
+    skin: Vec<simd<f16, 4>>
+    grey: Vec<simd<f16, 4>>
+    /// The grey hand without a prediction, on each background.
+    faint: Vec<simd<f16, 4>>
+    faint_dark: Vec<simd<f16, 4>>
 }
 
 pub fn Picture.new() -> Picture {
     Picture {
         last: .None, plain: false, pressed: [], dark: false, logo: ui.ImageId.none(), tris: [], points: [], corners: [], front: [], order: []
-        skin: shades(0.95, 0.76, 0.65, .None), grey: shades(0.6652, 0.6652, 0.6652, .None), faint: []
+        skin: shades(0.95, 0.76, 0.65, .None), grey: shades(0.6652, 0.6652, 0.6652, .None)
+        faint: shades(0.6652, 0.6652, 0.6652, .Some(BLUE.ground)), faint_dark: shades(0.6652, 0.6652, 0.6652, .Some(DARK.ground))
     }
 }
 
@@ -96,8 +100,8 @@ fn channel(albedo: f64, light: f64) -> f64 {
 }
 
 /// A colour at every light level. With `under` most of that colour shows through.
-fn shades(r: f64, g: f64, b: f64, under: Option<Rgb>) -> Vec<ui.Color> {
-    let out = Vec.with_capacity<ui.Color>(LEVELS)
+fn shades(r: f64, g: f64, b: f64, under: Option<Rgb>) -> Vec<simd<f16, 4>> {
+    let out = Vec.with_capacity<simd<f16, 4>>(LEVELS)
     for i in 0..LEVELS {
         let l = i.to_f64() / (LEVELS - 1).to_f64() * 2.0
         let (x, y, z) = (channel(r, l), channel(g, l), channel(b, l))
@@ -106,7 +110,8 @@ fn shades(r: f64, g: f64, b: f64, under: Option<Rgb>) -> Vec<ui.Color> {
             y = y * 0.4 + u.g.to_f64() * 0.6
             z = z * 0.4 + u.b.to_f64() * 0.6
         }
-        out.push(ui.Color.srgb((x + 0.5).to_u8(), (y + 0.5).to_u8(), (z + 0.5).to_u8(), 1.0))
+        let c = ui.Color.srgb((x + 0.5).to_u8(), (y + 0.5).to_u8(), (z + 0.5).to_u8(), 1.0)
+        out.push(std.simd.f16x4.from_array([c.r.to_f16(), c.g.to_f16(), c.b.to_f16(), c.a.to_f16()]))
     }
     out
 }
@@ -177,7 +182,7 @@ fn Picture.add(mut p: Picture, m: Model, pose: Pose, root: Mat, rough: f32, firs
     }
 }
 
-fn shade(of: Vec<ui.Color>, light: f32) -> ui.Color {
+fn shade(of: Vec<simd<f16, 4>>, light: f32) -> simd<f16, 4> {
     of[std.num.min<u64>((light * (LEVELS - 1).to_f32() / BRIGHT).to_u64(), LEVELS - 1)]
 }
 
@@ -186,15 +191,11 @@ fn Picture.hands(mut p: Picture, m: Model, s: Shown) {
     p.front.clear()
     p.order.clear()
     p.tris.clear()
-    if !s.live {
-        let t = if s.dark { DARK } else { BLUE }
-        p.faint = shades(0.6652, 0.6652, 0.6652, .Some(t.ground))
-    }
     let per = m.tri.len() / 3
     p.add(m, s.control, CONTROL, 0.7, 0, s.w, s.h)
     let count = p.corners.len()
     p.add(m, s.predicted, PREDICTED, 1.0, per, s.w, s.h)
-    p.order.sort()
+    p.order.sort_u64()
     for i in 0..p.order.len() {
         let n = p.order[i] % 65536
         let (t, base, own) = if n < per { (n, 0u64, 0u64) } else { (n - per, count, per) }
@@ -211,9 +212,13 @@ fn Picture.hands(mut p: Picture, m: Model, s: Shown) {
         } else if s.live {
             (shade(p.grey, a.light), shade(p.grey, b.light), shade(p.grey, c.light))
         } else {
-            (shade(p.faint, a.light), shade(p.faint, b.light), shade(p.faint, c.light))
+            let of = if s.dark { p.faint_dark } else { p.faint }
+            (shade(of, a.light), shade(of, b.light), shade(of, c.light))
         }
-        p.tris.push(ui.engine.tri_inst(a.x, a.y, b.x, b.y, c.x, c.y, ka, kb, kc, 1.0, ui.engine.NO_CLIP, ab | bc | ca))
+        p.tris.push(ui.engine.TriInst {
+            a: std.simd.f32x2.from_array([a.x, a.y]), b: std.simd.f32x2.from_array([b.x, b.y]), c: std.simd.f32x2.from_array([c.x, c.y])
+            ink_a: ka, ink_b: kb, ink_c: kc, meta: std.simd.u32x4.from_array([ui.engine.NO_CLIP, ab | bc | ca, 0u32, 0u32])
+        })
     }
 }
 
@@ -227,6 +232,18 @@ pub fn Picture.update(mut p: Picture, m: Model, move s: Shown) -> bool {
     if hands { p.hands(m, s) }
     p.last = .Some(move s)
     true
+}
+
+/// Puts the hands where `draw` left one clear triangle. Blood checks and copies every triangle it is
+/// given, which costs as much as computing them. Does nothing if the hands are there already.
+pub fn Picture.place(p: Picture, mut w: ui.Window) {
+    if w.core.fb.tris.len() != 1 { return }
+    let spot = std.simd.u32x4.to_array(w.core.fb.tris[0].meta)
+    w.core.fb.tris.clear()
+    for t in p.tris {
+        let sharp = std.simd.u32x4.to_array(t.meta)[1u64]
+        w.core.fb.tris.push(ui.engine.TriInst { meta: std.simd.u32x4.from_array([spot[0u64], spot[1u64] | sharp, 0u32, 0u32]), ..t })
+    }
 }
 
 /// "TwoFingerPinch" as "Two Finger Pinch".
@@ -269,7 +286,9 @@ pub fn draw(p: Picture, mut v: ui.View<Msg>) {
     // The text stands in the same 16:9 as the hands, and below the buttons of a Mac's window.
     let (side, above) = ((s.w - size * 16.0 / 9.0) * 0.5 + 44.0 * k, (s.h - size) * 0.5 + 28.0 * k)
     v.col("window", ui.Box { h: .Fill, justify: .SpaceBetween, pad: ui.Insets { left: side, top: std.num.max<f32>(above, 36.0), right: side, bottom: above }, style: back }) { mut v =>
-        v.tris(p.tris.view_of())
+        // Reading the width keeps Blood from drawing on its own while the window is resized, without the hands.
+        let _ = v.width()
+        v.tri(ui.engine.tri_solid(0.0, 0.0, s.w, 0.0, 0.0, s.h, ui.Color.clear(), 1.0, ui.engine.NO_CLIP, 0u32))
         v.key(.Char { ch: 98 }, ui.Mods {}, Msg.Background)
         v.key(.Left, ui.Mods {}, Msg.Press { key: .Left })
         v.key(.Right, ui.Mods {}, Msg.Press { key: .Right })

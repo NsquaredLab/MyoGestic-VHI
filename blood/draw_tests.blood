@@ -105,3 +105,26 @@ test "without a prediction the right hand fades" {
         assert changed > bright.len() / 3 && changed < bright.len() * 2 / 3
     }
 }
+
+@tag("files")
+test "one triangle stands for the hands until they are placed" {
+    provide { std.sys.Host } {
+        let (m, p) = (model()?, Picture.new())
+        let _ = p.update(m, resting(1280.0, 720.0))
+        let (window, scene) = (ui.Window.headless(.Light), ui.Scene.open<Msg>(64, 1280.0, 720.0))
+        let _ = scene.step_outline_with(p, mut window, ui.OutlineText {}, draw)
+        // Otherwise Blood checks and copies every triangle.
+        assert window.core.fb.tris.len() == 1
+        // Otherwise Blood redraws the one triangle by itself while the window is being resized.
+        assert scene.slab.v.reads_viewport
+        let spot = std.simd.u32x4.to_array(window.core.fb.tris[0].meta)
+        p.place(mut window)
+        // A picture that is still waiting is not filled twice.
+        p.place(mut window)
+        assert window.core.fb.tris.len() == p.tris.len()
+        for i in 0..p.tris.len() {
+            let (was, now) = (std.simd.u32x4.to_array(p.tris[i].meta), std.simd.u32x4.to_array(window.core.fb.tris[i].meta))
+            assert now[0u64] == spot[0u64] && now[1u64] == (spot[1u64] | was[1u64])
+        }
+    }
+}
