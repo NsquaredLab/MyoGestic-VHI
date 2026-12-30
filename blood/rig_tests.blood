@@ -1,0 +1,142 @@
+namespace vhi
+
+fn near(a: [f32; 9], b: [f32; 9]) -> bool {
+    for i in 0..9u64 { if std.f32.abs(a[i] - b[i]) > 0.001 { return false } }
+    true
+}
+
+fn one(channel: u64, value: f32) -> [f32; 9] {
+    let p: [f32; 9] = [0.0; 9]
+    p[channel] = value
+    p
+}
+
+/// Runs in the package's folder.
+fn model() -> Model needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    Model.load(std.sys.Fs.read("hand.bin")?.view_of())?
+}
+
+test "the wrist turns the right way" {
+    assert standard(one(6, 1.0)).deg[0] == [30.0, 0.0, 0.0]
+    assert standard(one(7, 1.0)).deg[0] == [0.0, -20.0, 0.0]
+    assert standard(one(8, 1.0)).deg[0] == [0.0, 0.0, 179.0]
+}
+
+test "a streamed thumb turns sideways, and only opening lifts the palm" {
+    assert standard(one(0, 1.0)).deg[1] == [45.0, 40.0, 0.0]
+    assert standard(one(1, 1.0)).palm == 45.0
+    assert standard(one(1, -1.0)).palm == 0.0
+}
+
+test "a built-in fist keeps the thumb straight and the palm still" {
+    let p = builtin(MOVEMENTS[6], 1.0)
+    assert p.deg[1] == [45.0, 0.0, -30.0]
+    assert p.palm == 0.0
+    assert near(published(p), [1.0, -1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+}
+
+test "wrist movements start from zero" {
+    assert near(published(builtin(MOVEMENTS[15], 0.0)), [0.0; 9])
+    assert near(published(builtin(MOVEMENTS[15], 1.0)), one(6, -1.0))
+    assert near(published(builtin(MOVEMENTS[16], 1.0)), one(7, -1.0))
+}
+
+test "WristUpDown never publishes above zero" {
+    for i in 0..101u64 { assert published(builtin(MOVEMENTS[15], i.to_f32() / 100.0))[6] <= 0.0 }
+    assert published(builtin(MOVEMENTS[15], 1.0))[6] == -1.0
+}
+
+test "published gives back what was streamed" {
+    let p: [f32; 9] = [0.3, -0.7, 0.1, 0.9, -1.0, 0.5, 0.2, -0.4, 0.6]
+    assert near(published(standard(p)), p)
+}
+
+/// The turn of `child` relative to `parent`, as X, Y and Z degrees in the order Y, X, Z.
+fn turn(parent: Mat, child: Mat) -> [f32; 3] {
+    // The transpose undoes the parent's turn.
+    let r: [f32; 9] = [0.0; 9]
+    for i in 0..3u64 {
+        for j in 0..3u64 {
+            for k in 0..3u64 { r[i * 3 + j] = r[i * 3 + j] + parent.m[k * 4 + i] * child.m[k * 4 + j] }
+        }
+    }
+    let deg = 57.29578f32
+    [std.f32.asin(0.0 - r[5]) * deg, std.f32.atan2(r[2], r[8]) * deg, std.f32.atan2(r[3], r[4]) * deg]
+}
+
+@tag("files")
+test "the bones turn by the degrees that are reported" {
+    provide { std.sys.Host } {
+        let m = model()?
+        for channel in 0..9u64 {
+            let p = standard(one(channel, 1.0))
+            let at = bones(m, p)
+            for j in 0..16u64 {
+                let bone = JOINT[j]
+                let got = turn(at[m.parent[bone]], at[bone])
+                for axis in 0..3u64 { assert std.f32.abs(got[axis] - p.deg[j][axis]) < 0.1 }
+            }
+        }
+    }
+}
+
+@tag("files")
+test "the bones stand where Godot puts them" {
+    provide { std.sys.Host } {
+        let m = model()?
+        let file = std.sys.Fs.read("testdata/bones.bin")?
+        let b = file.view_of()
+        let at = 0u64
+        let (poses, count) = (u32_at(b, mut at), u32_at(b, mut at))
+        assert (poses, count) == (3, m.parent.len())
+        for _ in 0..poses {
+            let p: [f32; 9] = [0.0; 9]
+            for i in 0..9u64 { p[i] = f32_at(b, mut at) }
+            let got = bones(m, standard(p))
+            for i in 0..count {
+                let want = mat_at(b, mut at)
+                for k in 0..12u64 { assert std.f32.abs(got[i].m[k] - want.m[k]) < 0.00001 }
+            }
+        }
+    }
+}
+
+/// Where the predicted hand's bones are: right, down and nearer, in points at window height 720.
+fn points(m: Model, p: [f32; 9]) -> Vec<[f32; 3]> {
+    let out: Vec<[f32; 3]> = []
+    for b in bones(m, standard(p)) {
+        let s = seen(mul(PREDICTED, b))
+        out.push([s[0] * 720.0, s[1] * 720.0, s[2] * 720.0])
+    }
+    out
+}
+
+/// Degrees upwards from the right.
+fn angle(a: [f32; 3], b: [f32; 3]) -> f32 { std.f32.atan2(a[1] - b[1], b[0] - a[0]) * 57.29578 }
+
+@tag("files")
+test "on screen, rotation rolls and abduction tilts" {
+    provide { std.sys.Host } {
+        let m = model()?
+        let (rest, rolled, tilted) = (points(m, [0.0; 9]), points(m, one(8, 0.25)), points(m, one(7, 1.0)))
+        // The middle finger's first and last bone, and the thumb's last bone.
+        let (first, last, thumb) = (14u64, 17u64, 7u64)
+        for axis in 0..2u64 {
+            assert std.f32.abs((rolled[last][axis] - rolled[first][axis]) - (rest[last][axis] - rest[first][axis])) < 1.0
+        }
+        assert rolled[thumb][2] - rest[thumb][2] > 50.0
+        assert std.f32.abs(angle(tilted[first], tilted[last]) - angle(rest[first], rest[last]) - 20.0) < 0.5
+    }
+}
+
+@tag("files")
+test "a cut-off model file is refused" {
+    provide { std.sys.Host } {
+        let file = std.sys.Fs.read("hand.bin")?
+        let whole = file.view_of()
+        for n in [0u64, 10, 5000, whole.len() - 1] {
+            let bad = try { let _ = Model.load(whole[0..n])?; false } catch { std.Malformed { .. } => true }
+            assert bad
+        }
+    }
+}

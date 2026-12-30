@@ -86,7 +86,7 @@ pub fn Slots.new() -> Slots {
 }
 
 fn address(slot: u64) -> str {
-    if slot < 9 { "vhi.prediction.${CHANNELS[slot]}" } else { "vhi.control.pose.${CHANNELS[slot - 9]}" }
+    if slot < 9 { "vhi.prediction.${DOFS[slot].name}" } else { "vhi.control.pose.${DOFS[slot - 9].name}" }
 }
 
 fn ending(slots: Slots) -> bool { std.sync.Atomic.load(slots.stop, .Acquire) }
