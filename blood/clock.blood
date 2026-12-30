@@ -25,21 +25,27 @@ pub fn clock(board: std.sync.Mutex<Board>, slots: Slots) -> u8 needs { Lsl, std.
     defer Remote.close(move remote)
     let streams = Streams.open()
     defer streams.close()
-    // The predicted hand's nine values, then the control hand's.
-    let shown: [f32; 18] = [0.0; 18]
+    let hands = Hands.new()
     let due = std.sys.Clock.now() + TURN
+    let last = std.sys.Clock.now()
     loop {
-        for c in remote.wait(due) { serve(mut remote, c) }
+        let calls = remote.wait(due)
+        std.Vec.drain_with(move calls) { move c => serve(mut hands, mut remote, move c, std.sys.Clock.now()) }
         remote.send()
         let now = std.sys.Clock.now()
         if now >= due {
             due = next_due(due, now)
             let got = streams.read(slots, now)
-            for i in 0..18u64 { if got[i] is .Some(v) { shown[i] = v } }
-            let predicted: [f32; 9] = [0.0; 9]
-            let control: [f32; 9] = [0.0; 9]
-            for i in 0..9u64 { predicted[i] = shown[i]; control[i] = shown[i + 9] }
-            streams.push(control, predicted)
+            for i in 0..9u64 {
+                if got[i] is .Some(v) { hands.predicted.set(i, v) }
+                if got[i + 9] is .Some(v) { hands.control.stream(i, v) }
+            }
+            hands.sweep_turn(mut remote, now)
+            let dt = ((now - last).to_f64() * 1.0e-9).to_f32()
+            last = now
+            hands.control.step(dt, streams.control_live(now))
+            hands.predicted.step(dt)
+            streams.push(published(hands.control.pose()), published(hands.predicted.pose()))
             if board.with({ b => b.stop }) { return 0 }
         }
     }

@@ -111,14 +111,14 @@ pub fn ControlHand.set_movement(mut c: ControlHand, name: str, cycle: bool) -> b
     false
 }
 
-/// Repeats a movement for a recording. A frequency of 0 or below and negative times keep the last
-/// setting.
+/// Repeats a movement for a recording. A frequency of 0 or below, negative times and numbers that
+/// aren't finite keep the last setting.
 pub fn ControlHand.start_trajectory(mut c: ControlHand, name: str, hz: f32, hold_s: f32, rest_s: f32) -> bool {
     if !c.set_movement(name, true) { return false }
     c.trajectory = name.clone()
-    if hz > 0.0 { c.hz = hz }
-    if hold_s >= 0.0 { c.hold_s = hold_s }
-    if rest_s >= 0.0 { c.rest_s = rest_s }
+    if hz > 0.0 && std.f32.is_finite(1.0 / hz) && std.f32.is_finite(hz) { c.hz = hz }
+    if hold_s >= 0.0 && std.f32.is_finite(hold_s) { c.hold_s = hold_s }
+    if rest_s >= 0.0 && std.f32.is_finite(rest_s) { c.rest_s = rest_s }
     true
 }
 

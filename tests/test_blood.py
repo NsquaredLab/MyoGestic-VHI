@@ -175,3 +175,98 @@ def test_a_fast_stream_does_not_slow_the_outlets(outlet):
         wait_until(inlet, lambda s: abs(s[2] - 0.5) < 0.01)
         stamps = [t for _, t in watch(inlet, 5.0)]
     assert max(b - a for a, b in zip(stamps, stamps[1:])) < 0.05
+
+
+def sweep(v2, name, seconds, both=False, timeout=40.0):
+    """Start a sweep without waiting for it."""
+    stub, pb2 = v2
+    request = pb2.SweepControlRequest(name=name, duration_s=seconds, both_directions=both)
+    return stub.SweepControl.future(request, timeout=timeout)
+
+
+@pytest.mark.parametrize("how", ["cancelled", "too late"])
+def test_an_abandoned_sweep_leaves_the_hand_at_rest(v2, outlet, how):
+    inlet, _ = outlet("VHI_Predict")
+    call = sweep(v2, "vhi.prediction.index", 10.0, timeout=5.0 if how == "too late" else 40.0)
+    wait_until(inlet, lambda s: s[2] > 0.9, 5.0)
+    if how == "cancelled":
+        call.cancel()
+    else:
+        assert call.exception().code() == grpc.StatusCode.DEADLINE_EXCEEDED
+    inlet.flush()
+    wait_until(inlet, lambda s: s[2] == 0.0, 1.0)
+    stub, pb2 = v2
+    again = stub.SweepControl(pb2.SweepControlRequest(name="vhi.prediction.index", duration_s=0.2), timeout=5)
+    assert again.completed, again.message
+
+
+def test_a_second_sweep_is_refused_while_one_runs(v2):
+    first = sweep(v2, "vhi.prediction.index", 2.0)
+    time.sleep(0.3)
+    second = sweep(v2, "vhi.prediction.ring", 1.0).result()
+    assert not second.completed
+    assert "already running" in second.message
+    assert first.result().completed
+
+
+def test_other_calls_are_answered_during_a_sweep(v2):
+    stub, pb2 = v2
+    running = sweep(v2, "vhi.prediction.index", 3.0)
+    while not running.done():
+        t = time.monotonic()
+        stub.GetControlManifest(pb2.GetControlManifestRequest(), timeout=5)
+        assert time.monotonic() - t < 0.2
+        time.sleep(0.1)
+    assert running.result().completed
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_a_sweep_takes_the_time_it_was_given(v2, both):
+    t = time.monotonic()
+    assert sweep(v2, "vhi.prediction.index", 3.0, both).result().completed
+    assert 2.9 < time.monotonic() - t < 3.5
+
+
+def test_abduction_tilts_towards_the_thumb(v2):
+    reply = sweep(v2, "vhi.prediction.wrist.abduction", 1.0, both=True).result()
+    assert [(o.element, round(o.degrees_at_hi), round(o.degrees_at_lo)) for o in reply.observed] == [
+        ("WaveBone_1", 20, -20)
+    ]
+
+
+def test_control_calls_at_32_hz(v2):
+    """MyoGestic sends its predictions one call after the other, 32 times a second."""
+    stub, pb2 = v2
+    slowest = 0.0
+    for i in range(320):
+        t = time.monotonic()
+        value = 0.5 if i < 319 else 0.0
+        assert stub.SetControl(
+            pb2.SetControlRequest(continuous={"vhi.prediction.index": value}), timeout=5
+        ).applied
+        took = time.monotonic() - t
+        slowest = max(slowest, took)
+        time.sleep(max(0.0, 1 / 32 - took))
+    assert slowest < 0.05
+
+
+def test_numbers_that_are_none_do_no_harm(v2, outlet):
+    """Infinite or not-a-number settings must not end up in the pose MyoGestic records."""
+    stub, pb2 = v2
+    bad = float("inf"), float("nan")
+    inlet, _ = outlet("VHI_Control")
+    try:
+        for x in bad:
+            stub.SetPresentation(pb2.SetPresentationRequest(blend=True, blend_speed=x), timeout=5)
+            assert stub.StartRecordingTrajectory(
+                pb2.StartRecordingTrajectoryRequest(
+                    movement="Fist", frequency_hz=x, hold_time_s=x, rest_time_s=x
+                ), timeout=5,
+            ).applied
+            for sample, _ in watch(inlet, 1.0):
+                assert all(-1.0 <= v <= 1.0 for v in sample)
+            stub.StopRecordingTrajectory(pb2.StopRecordingTrajectoryRequest(), timeout=5)
+        assert sweep(v2, "vhi.prediction.index", 2.0).result().completed
+    finally:
+        stub.StopRecordingTrajectory(pb2.StopRecordingTrajectoryRequest(), timeout=5)
+        stub.SetPresentation(pb2.SetPresentationRequest(blend=False, blend_speed=5.0), timeout=5)
