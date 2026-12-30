@@ -37,7 +37,8 @@ os.environ["LSLAPICFG"] = os.environ["VHI_LSLAPICFG"] = str(REPO / "tests" / "ls
 PROTO = REPO / "proto" / "remote_control.proto"
 GRPC_PORT = 50051
 STARTUP_TIMEOUT_S = 15.0
-VHI_BIN = pathlib.Path(os.environ.get("VHI_BIN") or REPO / "blood" / "build" / "vhi")
+PROGRAM = "vhi.exe" if sys.platform == "win32" else "vhi"
+VHI_BIN = pathlib.Path(os.environ.get("VHI_BIN") or REPO / "blood" / "build" / PROGRAM)
 
 
 def _port_open(port: int = GRPC_PORT) -> bool:
@@ -84,6 +85,8 @@ def start_vhi(*args: str, binary: pathlib.Path = VHI_BIN, env: dict | None = Non
         proc = subprocess.Popen(
             [str(binary), *args], stdout=handle, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, env=env,
+            # Lets a test send CTRL_BREAK to the program and not to itself.
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )
     proc.log = log
     deadline = time.monotonic() + STARTUP_TIMEOUT_S

@@ -9,7 +9,8 @@ pub fn main() -> u8 {
             std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("LSL settings: can't write $path"); return 2 }
         }
         defer { if wrote is .Some(path) { std.sys.Fs.remove(path) ?? () } }
-        let watcher = std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int]) catch { _ => return 2 }
+        // `Quit` is Ctrl-Break on Windows.
+        let watcher = std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int, std.sys.Signal.Quit]) catch { _ => return 2 }
         defer { std.sys.Signals.close(move watcher) ?? () }
         let board = std.sync.Mutex.new(Board { stop: false })
         let slots = Slots.new()

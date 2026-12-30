@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import signal
+import sys
 import time
 
 import grpc
@@ -23,7 +24,8 @@ def manifest(v2_pb2):
 def stop(proc) -> float:
     """Ask the program to end and return how long that took."""
     t = time.monotonic()
-    proc.send_signal(signal.SIGTERM)
+    # On Windows SIGTERM ends a program at once, without telling it.
+    proc.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGTERM)
     proc.wait(timeout=5)
     return time.monotonic() - t
 
