@@ -37,3 +37,6 @@ docs = [
     "pymdown-extensions>=10.0",
     "mkdocs-section-index>=0.3",
 ]
+
+[tool.pytest.ini_options]
+markers = ["slow: takes a minute or more"]

@@ -55,10 +55,26 @@ pub struct Sweep {
 }
 
 /// Both hands and what clients ask of them.
-pub struct Hands { control: ControlHand, predicted: Follower, sweep: Option<Sweep>, asked: u64 }
+pub struct Hands {
+    control: ControlHand
+    predicted: Follower
+    sweep: Option<Sweep>
+    /// When a client last set a value of the predicted hand, or 0.
+    asked: u64
+}
 
 pub fn Hands.new() -> Hands {
     Hands { control: ControlHand.new(), predicted: Follower {}, sweep: .None, asked: 0 }
+}
+
+/// What the window shows. `live`: predictions arrive.
+pub fn Hands.shown(h: Hands, live: bool) -> Shown {
+    let c = h.control
+    Shown {
+        control: c.pose(), predicted: h.predicted.pose(), movement: MOVEMENTS[c.pick].name.clone(), state: c.state()
+        spans: c.spans(), done: if c.live { [0.0; 4] } else { c.done() }
+        live: live || h.sweep is .Some(_), streamed: c.live, session: c.session, w: 0.0, h: 0.0
+    }
 }
 
 fn channel_of(address: str) -> Option<u64> {

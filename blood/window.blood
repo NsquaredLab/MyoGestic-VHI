@@ -48,6 +48,52 @@ pub fn Screen.show(mut s: Screen) -> bool needs { ui.WindowHost } {
     waits
 }
 
+/// Where the choice of background is kept.
+fn choice() -> Option<str> needs { std.sys.Env } {
+    let .Some(dir) = std.sys.config_dir() else { return .None }
+    .Some("$dir/vhi")
+}
+
+/// Runs the window until it is closed, a signal comes or the clock stops. Returns the exit code.
+pub fn show(m: Model, board: std.sync.Mutex<Board>, watcher: std.sys.SignalWatcher) -> u8 needs { ui.WindowHost, Mac, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Signals } {
+    // No window for a program that ends at once because its port is taken.
+    while !board.with({ b => b.up || b.stop }) { std.sys.Clock.sleep(std.time.millis(5)) }
+    if board.with({ b => b.stop }) { return 0 }
+    let s = Screen.open(1280.0, 720.0, ui.SurfaceMode.Standard { min_w_pt: 640.0, min_h_pt: 360.0 }) catch { _ => return 2 }
+    if !s.window.is_open() { std.sys.Stdio.eprintln("The window can't be opened. Is there a screen?"); return 2 }
+    let kept = choice()
+    if kept is .Some(dir) { s.picture.dark = (try { std.sys.Fs.read("$dir/dark")? }) is .Ok(_) }
+    let dark = s.picture.dark
+    let ready = !(std.os.target() is .MacOs)
+    while s.poll(16) {
+        let signal = std.sys.Signals.wait(watcher, .Some(0)) catch { _ => .None }
+        if signal is .Some(_) { break }
+        let keys = std.mem.replace(mut s.picture.pressed, [])
+        let (stop, what) = board.with { mut b => { for k in keys { b.keys.push(k) }; (b.stop, b.shown.clone()) } }
+        if stop { break }
+        if s.picture.dark != dark {
+            dark = s.picture.dark
+            if kept is .Some(dir) { keep(dir, dark) ?? () }
+        }
+        let size = s.scene.vp()
+        what.w = size.w
+        what.h = size.h
+        what.dark = dark
+        if s.picture.update(m, what) { s.scene.invalidate() }
+        let _ = s.show()
+        if !ready { ready = Mac.setup(s.window.core.host_handle()) == 1 }
+    }
+    s.window.close()
+    0
+}
+
+/// Remembers the background: dark if the file `dark` exists.
+fn keep(dir: str, dark: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !dark { std.sys.Fs.remove("$dir/dark")?; return }
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write("$dir/dark", [])?
+}
+
 fn Screen.save(mut s: Screen, m: Model, move what: Shown, path: str) -> bool needs { ui.WindowHost } {
     let _ = s.picture.update(m, what)
     s.scene.invalidate()

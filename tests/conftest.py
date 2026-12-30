@@ -100,6 +100,20 @@ def start_vhi(*args: str, binary: pathlib.Path = VHI_BIN, env: dict | None = Non
     return proc
 
 
+def window_of(proc, do: str) -> None:
+    """On the Mac: "hidden", "minimised", "open" or "closed" for the program's window."""
+    act = {
+        "hidden": "set visible to false",
+        "minimised": 'set value of attribute "AXMinimized" of window 1 to true',
+        "open": 'set visible to true\nset value of attribute "AXMinimized" of window 1 to false',
+        "closed": 'click (first button of window 1 whose subrole is "AXCloseButton")',
+    }[do]
+    script = f'tell application "System Events" to tell (first process whose unix id is {proc.pid})\n{act}\nend tell'
+    done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    time.sleep(1.0)
+
+
 def end_vhi(proc) -> None:
     """End a VHI whatever state it is in, and wait until its port is free."""
     if proc.poll() is None:

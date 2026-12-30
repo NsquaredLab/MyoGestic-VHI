@@ -11,7 +11,7 @@ import time
 import grpc
 import pylsl
 import pytest
-from conftest import REPO
+from conftest import REPO, VHI_BIN, window_of
 
 
 def manifest(v2_pb2):
@@ -104,3 +104,53 @@ def test_a_client_that_dies_mid_sweep(launch, v2_pb2):
         )
     assert reply.completed, reply.message
     inlet.close_stream()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows can't pause a program")
+def test_a_pause_sends_no_burst(launch):
+    """After a sleeping computer wakes up, old samples must not arrive all at once."""
+    proc = launch()
+    found = [s for s in pylsl.resolve_streams(wait_time=3.0) if s.name() == "VHI_Predict"]
+    inlet = pylsl.StreamInlet(found[0])
+    inlet.pull_sample(timeout=5.0)
+    proc.send_signal(signal.SIGSTOP)
+    time.sleep(5.0)
+    inlet.flush()
+    proc.send_signal(signal.SIGCONT)
+    time.sleep(1.0)
+    assert 50 <= len(inlet.pull_chunk(timeout=0.0)[0]) <= 66
+    inlet.close_stream()
+
+
+def refused(*args, binary=VHI_BIN):
+    """Run the program with something wrong and return what it says."""
+    r = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=10)
+    assert r.returncode == 2, r.stderr
+    return r.stderr
+
+
+@pytest.mark.parametrize("args", [["--peer", "lab pc"], ["--peer", ""], ["--peer"]])
+def test_a_wrong_peer_is_refused(args):
+    assert "--peer needs a computer's name or IP address" in refused(*args)
+
+
+def test_an_unknown_option_is_refused():
+    assert "--peer COMPUTER" in refused("--fullscreen")
+
+
+@pytest.mark.parametrize("name", ["hand.bin", "logo.png"])
+def test_a_missing_file_is_named(tmp_path, name):
+    folder = shutil.copytree(VHI_BIN.parent, tmp_path / "vhi")
+    (folder / name).unlink()
+    assert name in refused(binary=folder / VHI_BIN.name)
+
+
+@pytest.mark.skipif(sys.platform == "linux", reason="nothing closes a window there from outside")
+def test_closing_the_window_ends_the_program(launch):
+    proc = launch()
+    time.sleep(2.0)
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(proc.pid)], check=True)
+    else:
+        window_of(proc, "closed")
+    assert proc.wait(timeout=5) == 0, proc.log.read_text()[-2000:]

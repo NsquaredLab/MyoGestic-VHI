@@ -59,12 +59,13 @@ pub fn settings(peer: str) -> str fails { std.Malformed } {
 /// `$LSLAPICFG` from outside is ignored: MyoGestic sets it for itself, to a file without the
 /// limits above, and a program that it starts inherits it.
 pub fn use_settings(peer: str) -> Option<str> needs { CEnv, std.mem.Arena, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.Malformed, std.sys.IoError } {
+    let ours = settings(peer)?
     let given = std.sys.Env.var("VHI_LSLAPICFG") ?? ""
     let path = given.clone()
     if given.len() == 0 {
         let dir = std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TEMP") ?? "/tmp"
         path = "$dir/vhi-${std.sys.Process.pid()}-lsl_api.cfg"
-        std.sys.write_text(path, settings(peer)?)?
+        std.sys.write_text(path, ours)?
     }
     if !set_env(c"LSLAPICFG", std.ffi.CStr.from_str(path)?) { fail std.sys.IoError { kind: .Other { code: 0 }, path: move path } }
     if given.len() == 0 { .Some(path) } else { .None }
@@ -204,9 +205,10 @@ pub fn Streams.read(mut s: Streams, slots: Slots, now: u64) -> [Option<f32>; 18]
     got
 }
 
-/// Whether a stream drives the control hand.
-pub fn Streams.control_live(s: Streams, now: u64) -> bool {
-    for i in 9..18u64 {
+/// Whether one of the nine streams from `first` on delivers: 0 for the predicted hand, 9 for the
+/// control hand.
+pub fn Streams.live(s: Streams, first: u64, now: u64) -> bool {
+    for i in first..first + 9 {
         if s.feeds[i].inlet != 0 && s.feeds[i].last != 0 && now - s.feeds[i].last < STALE_AFTER { return true }
     }
     false

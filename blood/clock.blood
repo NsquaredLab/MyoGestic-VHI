@@ -6,7 +6,20 @@ pub const PORT: u16 = 50051
 pub const TURN: u64 = 16_666_667
 
 /// What the clock and the window tell each other. Held only while copying.
-pub struct Board { stop: bool }
+pub struct Board {
+    /// The newest state of both hands. The window adds its own size and colour.
+    shown: Shown
+    /// Keys the window passed on.
+    keys: Vec<Key>
+    /// gRPC answers, so the window may open.
+    up: bool
+    stop: bool
+}
+
+pub fn Board.new() -> Board {
+    let at_rest = standard([0.0; 9])
+    Board { shown: Shown { control: at_rest, predicted: at_rest, movement: "Rest", state: "waiting", w: 0.0, h: 0.0 }, keys: [], up: false, stop: false }
+}
 
 /// When the turn after the one due at `due` is due. After a pause above 0.1 s, for example because
 /// the computer slept, the turns start again from now instead of catching up.
@@ -25,6 +38,7 @@ pub fn clock(board: std.sync.Mutex<Board>, slots: Slots) -> u8 needs { Lsl, std.
     defer Remote.close(move remote)
     let streams = Streams.open()
     defer streams.close()
+    board.with { mut b => { b.up = true } }
     let hands = Hands.new()
     let due = std.sys.Clock.now() + TURN
     let last = std.sys.Clock.now()
@@ -40,13 +54,15 @@ pub fn clock(board: std.sync.Mutex<Board>, slots: Slots) -> u8 needs { Lsl, std.
                 if got[i] is .Some(v) { hands.predicted.set(i, v) }
                 if got[i + 9] is .Some(v) { hands.control.stream(i, v) }
             }
+            for k in board.with({ mut b => std.mem.replace(mut b.keys, []) }) { hands.control.key(k) }
             hands.sweep_turn(mut remote, now)
             let dt = ((now - last).to_f64() * 1.0e-9).to_f32()
             last = now
-            hands.control.step(dt, streams.control_live(now))
+            hands.control.step(dt, streams.live(9, now))
             hands.predicted.step(dt)
             streams.push(published(hands.control.pose()), published(hands.predicted.pose()))
-            if board.with({ b => b.stop }) { return 0 }
+            let shown = hands.shown(streams.live(0, now) || (hands.asked != 0 && now - hands.asked < STALE_AFTER))
+            if board.with({ mut b => { b.shown = shown; b.stop } }) { return 0 }
         }
     }
 }

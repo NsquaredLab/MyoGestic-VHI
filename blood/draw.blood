@@ -256,9 +256,9 @@ pub fn draw(p: Picture, mut v: ui.View<Msg>) {
     let size = size_of(s.w, s.h)
     let k = size / 720.0
     let back = v.style(ui.Style { bg: .Some(t.ground.ink()) })
-    // The text stands in the same 16:9 as the hands.
+    // The text stands in the same 16:9 as the hands, and below the buttons of a Mac's window.
     let (side, above) = ((s.w - size * 16.0 / 9.0) * 0.5 + 44.0 * k, (s.h - size) * 0.5 + 28.0 * k)
-    v.col("window", ui.Box { h: .Fill, justify: .SpaceBetween, pad: ui.Insets.xy(side, above), style: back }) { mut v =>
+    v.col("window", ui.Box { h: .Fill, justify: .SpaceBetween, pad: ui.Insets { left: side, top: std.num.max<f32>(above, 36.0), right: side, bottom: above }, style: back }) { mut v =>
         v.tris(p.tris.view_of())
         v.key(.Char { ch: 98 }, ui.Mods {}, Msg.Background)
         v.key(.Left, ui.Mods {}, Msg.Press { key: .Left })

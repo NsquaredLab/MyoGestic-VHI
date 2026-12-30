@@ -1,15 +1,17 @@
 """What the Blood program promises beyond the contract, checked from outside."""
 
 import contextlib
+import math
 import socket
 import subprocess
+import sys
 import threading
 import time
 
 import grpc
 import pylsl
 import pytest
-from conftest import VHI_BIN
+from conftest import VHI_BIN, window_of
 
 LABELS = [
     "ThumbFlexion", "ThumbAbduction", "IndexFlexion", "MiddleFlexion", "RingFlexion",
@@ -270,3 +272,35 @@ def test_numbers_that_are_none_do_no_harm(v2, outlet):
     finally:
         stub.StopRecordingTrajectory(pb2.StopRecordingTrajectoryRequest(), timeout=5)
         stub.SetPresentation(pb2.SetPresentationRequest(blend=False, blend_speed=5.0), timeout=5)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("window", ["open", "hidden", "minimised"])
+def test_both_outlets_keep_60_hz(vhi_process, outlet, window):
+    """A minute while predictions stream in as fast as MyoGestic sends them."""
+    if window != "open" and sys.platform != "darwin":
+        pytest.skip("only the Mac's window is moved by the test")
+    inlets = [outlet(n)[0] for n in ("VHI_Control", "VHI_Predict")]
+    if window != "open":
+        window_of(vhi_process, window)
+    out = pylsl.StreamOutlet(
+        pylsl.StreamInfo("vhi.prediction.index", "Control", 1, 32, "float32", "sine")
+    )
+    stamps = [[], []]
+    try:
+        for inlet in inlets:
+            inlet.pull_sample(timeout=5.0)
+            inlet.flush()
+        start = time.monotonic()
+        while time.monotonic() - start < 60.5:
+            out.push_sample([math.sin(2 * math.pi * (time.monotonic() - start))])
+            time.sleep(1 / 32)
+            for inlet, seen in zip(inlets, stamps):
+                seen.extend(inlet.pull_chunk(timeout=0.0)[1])
+    finally:
+        if window != "open":
+            window_of(vhi_process, "open")
+    for seen in stamps:
+        seen = [t for t in seen if t < seen[0] + 60.0]
+        assert 3564 <= len(seen) <= 3636
+        assert max(b - a for a, b in zip(seen, seen[1:])) < 0.05
