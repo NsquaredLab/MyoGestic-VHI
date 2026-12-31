@@ -54,11 +54,13 @@ MyoGestic installs the latest release, so everybody gets it at once. Therefore:
 
 1. Set the version in `blood/package.blood` and in `blood/service.blood`, which tells clients, and the date in
    `CHANGELOG.md`.
-2. Merge into `main` only when you are about to release: that also updates this website.
-3. Push the tag `v…`. `.github/workflows/release.yml` builds the three files, compares the hands that each one draws with
-   the saved pictures, runs the other tests on Linux, and makes a **draft** with the text from `CHANGELOG.md`.
-4. Try the draft's Mac and Windows files on a real screen. On Windows also run the tests above that drive the program.
-   Then correct [what was tested](../getting-started.md#install) and publish the draft.
+2. Push the branch and start `.github/workflows/release.yml` by hand on it (*Actions → Release → Run workflow*). It builds
+   the three files, compares the hands that each one draws with the saved pictures, and runs the other tests on Linux. It
+   makes no release.
+3. Take the Mac and Windows files from that run and try them on a real screen. On Windows also run the tests above that
+   drive the program. Then correct [what was tested](../getting-started.md#install).
+4. Merge into `main`, which also updates this website, and push the tag `v…` right away. The same workflow then makes a
+   **draft** with the text from `CHANGELOG.md`. Publish it.
 
 The Mac app is not signed by a registered developer, so macOS asks people to
 [allow it once](../getting-started.md#mac).

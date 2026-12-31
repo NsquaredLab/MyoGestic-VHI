@@ -145,7 +145,7 @@ jobs:
           [ -s notes.md ]
 
       # A draft: MyoGestic takes the latest release, and a draft is none. docs/how-to/build-and-export.md
-      # says what to try before publishing it.
+      # says what to do before that.
       - name: Draft the GitHub Release
         uses: softprops/action-gh-release@v3
         with:
