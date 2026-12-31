@@ -164,6 +164,15 @@ def test_nan_and_infinity_are_dropped(outlet):
             assert {s[4] for s, _ in watch(inlet, 1.0)} == {0.5}
 
 
+def test_a_stream_of_only_nan_is_still_there(outlet):
+    """A model that fails for a while must not send the control hand back to rest."""
+    inlet, _ = outlet("VHI_Control")
+    with feed("vhi.control.pose.ring", 0.5) as now:
+        wait_until(inlet, lambda s: abs(s[4] - 0.5) < 0.01)
+        now["value"] = float("nan")
+        assert {s[4] for s, _ in watch(inlet, 7.0)} == {0.5}
+
+
 def test_a_stream_with_two_channels_is_ignored(outlet):
     inlet, _ = outlet("VHI_Predict")
     with feed("vhi.prediction.index", 0.5, channels=2), feed("vhi.prediction.middle", 0.5):

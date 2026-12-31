@@ -235,6 +235,17 @@ def test_a_missing_file_is_named(tmp_path, name):
     assert name in refused(binary=copy / VHI_BIN.relative_to(root))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script for Linux")
+def test_the_menu_entry_is_the_one_of_the_window(tmp_path):
+    """Wayland finds the icon by the entry's file name, X11 by its StartupWMClass."""
+    script = shutil.copy(REPO / "blood" / "add-to-menu.sh", tmp_path)
+    subprocess.run(["sh", script], check=True, env=os.environ | {"XDG_DATA_HOME": str(tmp_path)})
+    title = re.search(r'Window\.open\(w, h, "([^"]+)"', (REPO / "blood" / "window.blood").read_text())[1]
+    name = title.lower().replace(" ", "-")
+    entry = (tmp_path / "applications" / f"{name}.desktop").read_text()
+    assert "StartupWMClass=VHI.x86_64\n" in entry
+
+
 @pytest.mark.skipif(sys.platform == "linux", reason="nothing closes a window there from outside")
 def test_closing_the_window_ends_the_program(launch):
     proc = launch()

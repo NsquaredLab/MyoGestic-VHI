@@ -67,13 +67,13 @@ pub fn Hands.new() -> Hands {
     Hands { control: ControlHand.new(), predicted: Follower {}, sweep: .None, asked: 0 }
 }
 
-/// What the window shows. `live`: predictions arrive.
-pub fn Hands.shown(h: Hands, live: bool) -> Shown {
+/// What the window shows. `live`: predictions arrive. `client`: a gRPC client is connected.
+pub fn Hands.shown(h: Hands, live: bool, client: bool) -> Shown {
     let c = h.control
     Shown {
         control: c.pose(), predicted: h.predicted.pose(), movement: MOVEMENTS[c.pick].name.clone(), state: c.state()
         spans: c.spans(), done: if c.live { [0.0; 4] } else { c.done() }
-        live: live || h.sweep is .Some(_), streamed: c.live, session: c.session, w: 0.0, h: 0.0
+        live: live || h.sweep is .Some(_), streamed: c.live, session: c.session && client, w: 0.0, h: 0.0
     }
 }
 

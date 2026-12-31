@@ -68,7 +68,7 @@ pub fn clock(board: std.sync.Mutex<Board>, slots: Slots) -> u8 needs { Lsl, std.
             hands.control.step(dt, streams.live(9, now))
             hands.predicted.step(dt)
             streams.push(published(hands.control.pose()), published(hands.predicted.pose()))
-            let shown = hands.shown(streams.live(0, now) || (hands.asked != 0 && now - hands.asked < STALE_AFTER))
+            let shown = hands.shown(streams.live(0, now) || (hands.asked != 0 && now - hands.asked < STALE_AFTER), remote.peers.len() > 0)
             if board.with({ mut b => { b.shown = shown; b.stop } }) { return 0 }
         }
     }

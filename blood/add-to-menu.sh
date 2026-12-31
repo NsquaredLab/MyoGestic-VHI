@@ -4,8 +4,10 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+# Wayland finds the entry of a window by this file name, X11 by StartupWMClass.
+entry=$apps/virtual-hand-interface.desktop
 mkdir -p "$apps"
-cat >"$apps/vhi.desktop" <<D
+cat >"$entry" <<D
 [Desktop Entry]
 Type=Application
 Name=Virtual Hand Interface
@@ -13,6 +15,6 @@ Comment=Shows two hands that MyoGestic moves
 Exec="$here/VHI.x86_64"
 Icon=$here/icon.png
 Categories=Science;
-StartupWMClass=vhi
+StartupWMClass=VHI.x86_64
 D
-echo "Added: $apps/vhi.desktop"
+echo "Added: $entry"

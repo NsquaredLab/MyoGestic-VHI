@@ -9,3 +9,10 @@ test "after a long pause the turns start again from now" {
     let now = 6_000_000_000u64
     assert next_due(1_000_000_000, now) == now + TURN
 }
+
+test "the window says that MyoGestic records only while a client is connected" {
+    let h = Hands.new()
+    h.control.session = true
+    assert h.shown(false, true).session
+    assert !h.shown(false, false).session
+}
