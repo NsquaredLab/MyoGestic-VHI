@@ -59,8 +59,9 @@ MyoGestic installs the latest release, so everybody gets it at once. Therefore:
    makes no release.
 3. Take the Mac and Windows files from that run and try them on a real screen. On Windows also run the tests above that
    drive the program. Then correct [what was tested](../getting-started.md#install).
-4. Merge into `main`, which also updates this website, and push the tag `v…` right away. The same workflow then makes a
-   **draft** with the text from `CHANGELOG.md`. Publish it.
+4. Push the tag `v…` on the branch. The same workflow then makes a **draft** with the text from `CHANGELOG.md`.
+5. Merge into `main` with a merge commit, so that the tag is part of it, and publish the draft right away. The merge
+   updates this website, and its download buttons lead to the latest release.
 
 The Mac app is not signed by a registered developer, so macOS asks people to
 [allow it once](../getting-started.md#mac).
