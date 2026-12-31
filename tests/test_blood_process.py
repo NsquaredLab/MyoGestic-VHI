@@ -147,11 +147,71 @@ def test_a_client_that_connects_late_is_not_kept_waiting(launch, v2_pb2):
     inlet.close_stream()
 
 
-def refused(*args, binary=VHI_BIN):
+def test_the_newest_of_two_equal_streams_wins(launch):
+    """A stopped app can leave its streams behind, and VHI must not follow those."""
+    names = [f"vhi.prediction.{n}" for n in ("index", "middle", "ring", "wrist.flexion")]
+    outs = []
+    for source in ("left behind", "in use"):
+        outs.append([
+            pylsl.StreamOutlet(pylsl.StreamInfo(n, "Control", 1, 32, "float32", f"{source} {n}"))
+            for n in names
+        ])
+        time.sleep(0.2)
+    launch()
+    found = [s for s in pylsl.resolve_streams(wait_time=3.0) if s.name() == "VHI_Predict"]
+    inlet = pylsl.StreamInlet(found[0])
+    end = time.monotonic() + 10.0
+    sample = None
+    while time.monotonic() < end:
+        for out, value in zip(outs, (-0.5, 0.5)):
+            for o in out:
+                o.push_sample([value])
+        time.sleep(1 / 32)
+        for sample in inlet.pull_chunk(timeout=0.0)[0]:
+            pass
+    assert [round(sample[i], 1) for i in (2, 3, 4, 6)] == [0.5] * 4
+    inlet.close_stream()
+
+
+def test_a_second_copy_never_searches(launch):
+    launch()
+    r = subprocess.run([str(VHI_BIN)], capture_output=True, text=True, timeout=10)
+    assert r.returncode == 1
+    # liblsl says this as soon as it is used.
+    assert "Configuration loaded" not in r.stderr
+
+
+def test_streams_that_cant_be_opened_are_named(tmp_path):
+    cfg = tmp_path / "one_port.cfg"
+    cfg.write_text(
+        (REPO / "tests" / "lsl_api.cfg").read_text().replace(
+            "[ports]", "[ports]\nBasePort = 17572\nPortRange = 1\nAllowRandomPorts = false"
+        )
+    )
+    env = os.environ | {"VHI_LSLAPICFG": str(cfg)}
+    r = subprocess.run([str(VHI_BIN)], capture_output=True, text=True, timeout=15, env=env)
+    assert r.returncode == 1
+    assert "VHI_Predict can't be published" in r.stderr
+
+
+def refused(*args, binary=VHI_BIN, **env):
     """Run the program with something wrong and return what it says."""
-    r = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=10)
+    r = subprocess.run(
+        [str(binary), *args], capture_output=True, text=True, timeout=10, env=os.environ | env
+    )
     assert r.returncode == 2, r.stderr
     return r.stderr
+
+
+def test_a_missing_settings_file_is_named(tmp_path, monkeypatch):
+    """liblsl would go on with its own settings, and those search the whole network."""
+    # Safe also if VHI doesn't check: liblsl then takes this file from the current folder.
+    shutil.copy(REPO / "tests" / "lsl_api.cfg", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "gone.cfg"
+    assert str(path) in refused(VHI_LSLAPICFG=str(path))
+    path.write_text("")
+    assert str(path) in refused(VHI_LSLAPICFG=str(path))
 
 
 @pytest.mark.parametrize("args", [["--peer", "lab pc"], ["--peer", ""], ["--peer"]])

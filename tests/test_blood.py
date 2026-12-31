@@ -179,6 +179,52 @@ def test_a_fast_stream_does_not_slow_the_outlets(outlet):
     assert max(b - a for a, b in zip(stamps, stamps[1:])) < 0.05
 
 
+def by_hand(method, request, timeout, cancel=False):
+    """Send one call as grpcio never would, and return the open connection."""
+
+    def frame(kind, flags, stream, body=b""):
+        return len(body).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + body
+
+    fields = {
+        ":method": "POST", ":scheme": "http", ":authority": "127.0.0.1:50051",
+        ":path": f"/myogestic.remote.RemoteControl/{method}",
+        "te": "trailers", "content-type": "application/grpc", "grpc-timeout": timeout,
+    }
+    head = b"".join(
+        bytes([0, len(k)]) + k.encode() + bytes([len(v)]) + v.encode() for k, v in fields.items()
+    )
+    body = request.SerializeToString()
+    sent = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0) + frame(1, 4, 1, head)
+    sent += frame(0, 1, 1, b"\0" + len(body).to_bytes(4, "big") + body)
+    if cancel:
+        sent += frame(3, 0, 1, (8).to_bytes(4, "big"))
+    s = socket.create_connection(("127.0.0.1", 50051), timeout=2.0)
+    s.sendall(sent)
+    return s
+
+
+def test_a_call_cancelled_at_once_does_nothing(v2, movements):
+    stub, pb2 = v2
+    request = pb2.StartRecordingTrajectoryRequest(movement=movements[1])
+    with by_hand("StartRecordingTrajectory", request, "5S", cancel=True):
+        time.sleep(0.3)
+        state = stub.GetRecordingSessionState(pb2.GetRecordingSessionStateRequest(), timeout=5)
+    stub.StopRecordingTrajectory(pb2.StopRecordingTrajectoryRequest(), timeout=5)
+    assert not state.trajectory_running
+
+
+def test_a_sweep_that_is_too_late_is_answered(v2):
+    """grpcio gives up by itself. A client that doesn't would keep the call open for good."""
+    _, pb2 = v2
+    request = pb2.SweepControlRequest(name="vhi.prediction.index", duration_s=10.0)
+    with by_hand("SweepControl", request, "300m") as s, s.makefile("rb") as answer:
+        while True:
+            head = answer.read(9)  # Times out after 2 s without a frame.
+            answer.read(int.from_bytes(head[:3], "big"))
+            if head[3] == 1 and int.from_bytes(head[5:], "big") == 1:
+                break
+
+
 def sweep(v2, name, seconds, both=False, timeout=40.0):
     """Start a sweep without waiting for it."""
     stub, pb2 = v2
@@ -227,6 +273,16 @@ def test_a_sweep_takes_the_time_it_was_given(v2, both):
     t = time.monotonic()
     assert sweep(v2, "vhi.prediction.index", 3.0, both).result().completed
     assert 2.9 < time.monotonic() - t < 3.5
+
+
+def test_a_short_sweep_is_not_stretched(v2):
+    """Its five waits are 40 ms each, which is not a whole number of turns."""
+    took = []
+    for _ in range(3):
+        t = time.monotonic()
+        assert sweep(v2, "vhi.prediction.index", 0.2, both=True).result().completed
+        took.append(time.monotonic() - t)
+    assert min(took) < 0.245, took
 
 
 def test_abduction_tilts_towards_the_thumb(v2):

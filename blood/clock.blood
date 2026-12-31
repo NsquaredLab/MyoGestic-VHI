@@ -27,6 +27,12 @@ pub fn next_due(due: u64, now: u64) -> u64 {
     if now > due + 100_000_000 { now + TURN } else { due + TURN }
 }
 
+/// Waits until gRPC answers. False if the program ends instead, because its port is taken.
+pub fn served(board: std.sync.Mutex<Board>) -> bool needs { std.sys.Clock } {
+    while !board.with({ b => b.up || b.stop }) { std.sys.Clock.sleep(std.time.millis(5)) }
+    !board.with({ b => b.stop })
+}
+
 /// Runs until `Board.stop` is set. Returns the program's exit code.
 pub fn clock(board: std.sync.Mutex<Board>, slots: Slots) -> u8 needs { Lsl, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     let remote = Remote.open(PORT) catch {
@@ -36,7 +42,7 @@ pub fn clock(board: std.sync.Mutex<Board>, slots: Slots) -> u8 needs { Lsl, std.
         }
     }
     defer Remote.close(move remote)
-    let streams = Streams.open()
+    let streams = Streams.open() catch { _ => return 1 }
     defer streams.close()
     board.with { mut b => { b.up = true } }
     let hands = Hands.new()
@@ -55,7 +61,7 @@ pub fn clock(board: std.sync.Mutex<Board>, slots: Slots) -> u8 needs { Lsl, std.
                 if got[i] is .Some(v) { hands.predicted.set(i, v) }
                 if got[i + 9] is .Some(v) { hands.control.stream(i, v) }
             }
-            for k in board.with({ mut b => std.mem.replace(mut b.keys, []) }) { hands.control.key(k) }
+            for k in board.with({ mut b => std.mem.replace(mut b.keys, []) }) { hands.control.press(k, remote.peers.len() == 0) }
             hands.sweep_turn(mut remote, now)
             let dt = ((now - last).to_f64() * 1.0e-9).to_f32()
             last = now

@@ -246,3 +246,26 @@ test "no pause, no bar for it" {
     assert c.spans() == [1.0, 0.0, 1.0, 0.0]
     assert std.f32.abs(c.done()[0] - 0.5) < 0.01
 }
+
+test "a stream that takes the hand ends the trajectory at once" {
+    let c = ControlHand.new()
+    c.session = true
+    assert c.start_trajectory("Index", 1.0, 1.0, 1.0)
+    run(mut c, 0.5, false)
+    c.step(0.1, true)
+    // Otherwise a recording is told that Index runs while the hand shows something else.
+    assert c.trajectory == ""
+    assert c.state() == "waiting"
+    assert c.session
+}
+
+test "the keys work again once whoever recorded is gone" {
+    let c = ControlHand.new()
+    c.session = true
+    assert c.start_trajectory("Index", 1.0, 1.0, 1.0)
+    c.press(.Up, false)
+    assert c.trajectory == "Index"
+    c.press(.Up, true)
+    assert c.trajectory == ""
+    assert !c.session
+}

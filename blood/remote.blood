@@ -193,8 +193,14 @@ fn Remote.find(r: Remote, c: Call) -> Option<u64> {
     .None
 }
 
-/// Whether nobody is waiting for this call any more: cancelled, disconnected or too late.
-pub fn Remote.gone(r: Remote, c: Call, now: u64) -> bool { now >= c.due || r.find(c) is .None }
+/// Whether nobody is waiting for this call any more: cancelled, disconnected or too late. A client
+/// that is still connected is told that it is too late.
+pub fn Remote.over(mut r: Remote, c: Call, now: u64) -> bool {
+    if r.find(c) is .None { return true }
+    if now < c.due { return false }
+    r.refuse(c, grpc.Status.deadline_exceeded("too late"))
+    true
+}
 
 pub fn Remote.answer(mut r: Remote, c: Call, body: [u8]) {
     let .Some(i) = r.find(c) else { return }

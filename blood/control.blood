@@ -56,12 +56,15 @@ fn ControlHand.reach(c: ControlHand) -> f32 {
 }
 
 pub fn ControlHand.step(mut c: ControlHand, dt: f32, live: bool) {
-    if live { c.live = true; return }
+    if live {
+        // Nothing else moves the hand from now on, and a recording has to hear that.
+        if !c.live { c.live = true; c.enter(.Waiting, 0.0) }
+        return
+    }
     if c.live {
         // The last stream went quiet: the hand is its own again.
         c.live = false
         c.values = [0.0; 9]
-        c.enter(.Waiting, 0.0)
     }
     c.t += std.num.min<f32>(dt, STEP)
     // One round at most, however fast.
@@ -95,6 +98,13 @@ pub fn ControlHand.key(mut c: ControlHand, k: Key) {
         .Up => c.enter(.Waiting, 0.0),
         .Space => if c.phase == .Frozen { c.enter(.Waiting, 0.0) } else { let held = c.reach(); c.enter(.Frozen, held) },
     }
+}
+
+/// A key of the window. `alone`: no client is connected. Then whoever recorded is gone, and the keys
+/// work again.
+pub fn ControlHand.press(mut c: ControlHand, k: Key, alone: bool) {
+    if alone { c.session = false }
+    c.key(k)
 }
 
 /// Holds a movement's end pose, or repeats the movement if `cycle`. False if there is no such

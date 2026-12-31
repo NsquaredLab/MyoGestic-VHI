@@ -211,6 +211,3 @@ pub fn bones(m: Model, p: Pose) -> Vec<Mat> {
 /// Where the two hands stand in front of the camera.
 const CONTROL: Mat = Mat { m: [0.0, 0.0, -3.7332897, 0.75758225, 0.0, -3.7332897, 0.0, 0.0, -3.7332897, 0.0, 0.0, 0.0] }
 const PREDICTED: Mat = Mat { m: [0.0, 0.0, -3.7332897, -0.17892405, 0.0, -3.7332897, 0.0, 0.0, -3.7332897, 0.0, 0.0, 0.0] }
-
-/// The place of `m` from the middle of the picture: right, down and nearer, in heights of the picture.
-fn seen(m: Mat) -> [f32; 3] { [0.0 - m.m[3], 0.09948146 - m.m[11], m.m[7]] }

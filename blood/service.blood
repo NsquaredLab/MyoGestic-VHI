@@ -173,9 +173,10 @@ fn Hands.start_sweep(mut h: Hands, mut r: Remote, move c: Call, q: myogestic.rem
 /// and the hand goes to rest.
 pub fn Hands.sweep_turn(mut h: Hands, mut r: Remote, now: u64) {
     let .Some(s) = std.mem.replace(mut h.sweep, .None) else { return }
-    if r.gone(s.call, now) { h.predicted.rest(); return }
+    if r.over(s.call, now) { h.predicted.rest(); return }
     if now >= s.due {
-        s.due = now + s.gap
+        // From when it was due, or a short sweep takes longer than asked. After a pause, from now.
+        s.due = if now < s.due + s.gap { s.due } else { now } + s.gap
         match s.step {
             0 => h.predicted.set(s.channel, 1.0),
             2 if s.both => h.predicted.set(s.channel, -1.0),
@@ -211,6 +212,7 @@ fn Sweep.reply(s: Sweep) -> myogestic.remote.SweepControlReply {
 
 /// Answers one call, or starts the sweep it asks for.
 pub fn serve(mut h: Hands, mut r: Remote, move c: Call, now: u64) {
+    if r.over(c, now) { return }
     let method = c.path.strip_prefix("/myogestic.remote.RemoteControl/") ?? ""
     let answer = h.handle(method, c.body.view_of(), now) catch {
         _ => { r.refuse(c, grpc.Status.internal("the request can't be read")); return }

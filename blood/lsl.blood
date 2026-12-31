@@ -1,8 +1,7 @@
 /// Pose streams in and the poses of both hands out, over liblsl.
 namespace vhi
 
-/// Without a sample for this long, a stream is lost.
-pub const STALE_AFTER_S: f32 = 5.0
+/// Without a sample for this long, 5 s, a stream is lost.
 const STALE_AFTER: u64 = 5_000_000_000
 const SHORTEST_WAIT_S: f32 = 5.0
 const LONGEST_WAIT_S: f32 = 30.0
@@ -14,6 +13,7 @@ shareable extern service Lsl {
     fn destroy_info(info: u64) = "lsl_destroy_streaminfo"
     fn name(info: u64) -> std.ffi.CStr = "lsl_get_name"
     fn channel_count(info: u64) -> i32 = "lsl_get_channel_count"
+    fn created_at(info: u64) -> f64 = "lsl_get_created_at"
     fn desc(info: u64) -> u64 = "lsl_get_desc"
     fn append(node: u64, name: std.ffi.CStr) -> u64 = "lsl_append_child"
     fn append_value(node: u64, name: std.ffi.CStr, value: std.ffi.CStr) -> u64 = "lsl_append_child_value"
@@ -63,6 +63,8 @@ pub fn use_settings(peer: str) -> Option<str> needs { CEnv, std.mem.Arena, std.s
     let ours = settings(peer)?
     let given = std.sys.Env.var("VHI_LSLAPICFG") ?? ""
     let path = given.clone()
+    // liblsl would go on with its own settings without a word, and search the whole network.
+    if given.len() > 0 && std.sys.Fs.read(given)?.len() == 0 { fail std.sys.IoError { kind: .Other { code: 0 }, path: move given } }
     if given.len() == 0 {
         let dir = std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TEMP") ?? "/tmp"
         path = "$dir/vhi-${std.sys.Process.pid()}-lsl_api.cfg"
@@ -119,15 +121,17 @@ fn search(slots: Slots) -> bool needs { Lsl } {
     for slot in 0..18u64 {
         if std.sync.Atomic.load(slots.inlets[slot], .Acquire) != 0 { continue }
         let want = address(slot)
-        for i in 0..n {
-            if ending(slots) { break }
-            if (Lsl.name(found[i]).to_str() ?? "") != want || Lsl.channel_count(found[i]) != 1 { continue }
-            let inlet = open_inlet(found[i])
-            if inlet != 0 {
-                std.sync.Atomic.store(slots.inlets[slot], inlet, .Release)
-                opened = true
-                break
-            }
+        // The newest of equal streams: an app that was stopped can leave its own behind.
+        let best = 0u64
+        for info in found.view_of()[0..n] {
+            if (Lsl.name(info).to_str() ?? "") != want || Lsl.channel_count(info) != 1 { continue }
+            if best == 0 || Lsl.created_at(info) > Lsl.created_at(best) { best = info }
+        }
+        if best == 0 || ending(slots) { continue }
+        let inlet = open_inlet(best)
+        if inlet != 0 {
+            std.sync.Atomic.store(slots.inlets[slot], inlet, .Release)
+            opened = true
         }
     }
     for i in 0..n { Lsl.destroy_info(found[i]) }
@@ -187,10 +191,18 @@ fn open_outlet(name: std.ffi.CStr, source: std.ffi.CStr) -> u64 needs { Lsl } {
     outlet
 }
 
-pub fn Streams.open() -> Streams needs { Lsl } {
+pub fn Streams.open() -> Streams needs { Lsl, std.sys.Stdio } fails { std.NotFound } {
+    let control = open_outlet(c"VHI_Control", c"control_hand_003_standard")
+    let predicted = open_outlet(c"VHI_Predict", c"predicted_hand_002")
+    if control == 0 || predicted == 0 {
+        let what = if control == 0 { "VHI_Control" } else { "VHI_Predict" }
+        std.sys.Stdio.eprintln("$what can't be published. Are too many LSL streams open?")
+        for o in [control, predicted] { if o != 0 { Lsl.destroy_outlet(o) } }
+        fail std.NotFound {}
+    }
     Streams {
-        control: open_outlet(c"VHI_Control", c"control_hand_003_standard")
-        predicted: open_outlet(c"VHI_Predict", c"predicted_hand_002")
+        control
+        predicted
         feeds: [Feed { inlet: 0, since: 0, last: 0 }; 18]
     }
 }

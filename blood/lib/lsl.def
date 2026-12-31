@@ -9,6 +9,7 @@ lsl_destroy_inlet
 lsl_destroy_outlet
 lsl_destroy_streaminfo
 lsl_get_channel_count
+lsl_get_created_at
 lsl_get_desc
 lsl_get_name
 lsl_open_stream

@@ -101,6 +101,9 @@ test "the bones stand where Godot puts them" {
     }
 }
 
+/// The place of `m` from the middle of the picture: right, down and nearer, in heights of the picture.
+fn seen(m: Mat) -> [f32; 3] { [0.0 - m.m[3], 0.09948146 - m.m[11], m.m[7]] }
+
 /// Where the predicted hand's bones are: right, down and nearer, in points at window height 720.
 fn points(m: Model, p: [f32; 9]) -> Vec<[f32; 3]> {
     let out: Vec<[f32; 3]> = []

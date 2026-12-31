@@ -15,7 +15,7 @@ pub fn main() -> u8 {
         // Before anything of liblsl runs, or it searches the whole network.
         let wrote = use_settings(peer) catch {
             std.Malformed { .. } => { std.sys.Stdio.eprintln("--peer needs a computer's name or IP address"); return 2 }
-            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("LSL settings: can't write $path"); return 2 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("LSL settings: can't use $path"); return 2 }
         }
         defer { if wrote is .Some(path) { std.sys.Fs.remove(path) ?? () } }
         let model = load_model() catch { _ => return 2 }
@@ -26,7 +26,8 @@ pub fn main() -> u8 {
         let slots = Slots.new()
         let code = 0u8
         scope {
-            let search = fork { searcher(slots) }
+            // A copy that ends at once must not search beside the first one.
+            let search = fork { if served(board) { searcher(slots) } }
             let task = fork {
                 let c = clock(board, slots)
                 board.with { mut b => { b.stop = true } }

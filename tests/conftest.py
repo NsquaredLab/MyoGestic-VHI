@@ -38,7 +38,7 @@ PROTO = REPO / "proto" / "remote_control.proto"
 GRPC_PORT = 50051
 STARTUP_TIMEOUT_S = 15.0
 PROGRAM = "vhi.exe" if sys.platform == "win32" else "vhi"
-VHI_BIN = pathlib.Path(os.environ.get("VHI_BIN") or REPO / "blood" / "build" / PROGRAM)
+VHI_BIN = pathlib.Path(os.environ.get("VHI_BIN") or REPO / "blood" / "build" / PROGRAM).resolve()
 
 
 def _port_open(port: int = GRPC_PORT) -> bool:
