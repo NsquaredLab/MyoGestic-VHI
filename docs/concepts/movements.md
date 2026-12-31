@@ -1,71 +1,35 @@
 # Movements
 
-Whenever no control-pose stream is
-[driving it](control-hand-drivers.md), the control hand plays from a set of
-**named predefined movements**. This page covers the set, the two modes it
-comes in, and the TOML file that defines the poses.
+While no control-pose stream [drives it](control-hand-drivers.md), the control hand shows one of **17 built-in
+movements**:
 
-## The movement set
+> Rest, Thumb, Index, Middle, Ring, Pinky, Fist, TwoFingerPinch, ThreeFingerPinch, Pointing, ThumbExtension,
+> IndexExtension, MiddleExtension, RingExtension, PinkyExtension, WristUpDown, WristLeftRight
 
-VHI ships 23 movement definitions (`Movements` in `src/MovementDefinitions.cs`):
+A movement goes from rest to one end pose. It can [hold that pose or repeat](control-hand-drivers.md#held-state-or-a-swept-trajectory):
+close, hold, open, rest.
 
-> Rest, Thumb, Index, Middle, Ring, Pinky, Fist, TwoFingerPinch,
-> ThreeFingerPinch, Pointing, ThumbExtension, IndexExtension, MiddleExtension,
-> RingExtension, PinkyExtension, WristUpDown, WristLeftRight, PrecisionSphere,
-> RockNRoll, Hook, PeaceSign, Pistol, ExtendedHand
+The two wrist movements go to one side only. `WristUpDown` ends at `-1` of wrist flexion, which is extension, and
+`WristLeftRight` at `-1` of wrist abduction, away from the thumb.
 
-A movement defines one **max-flexion** pose per animated joint (Euler degrees);
-the rest pose is always neutral (`[0, 0, 0]`) and is not stored. The state
-machine interpolates between rest and that max-flexion pose (see
-[held state, or a swept trajectory](control-hand-drivers.md#held-state-or-a-swept-trajectory)
-for `cycle`).
+A movement isn't always what the nine streamed values would show. In the built-in fist, for example, the thumb lies over
+the fingers. The [outlets](lsl-streams.md#outlets-what-vhi-publishes) still describe it with the nine values.
 
-## Which movements are offered
+## Ask, don't guess
 
-The 17 the build exposes: Rest, the five fingers, Fist, the two pinches, Pointing, the
-five extensions, WristUpDown and WristLeftRight. A movement the config names but this
-list does not — `PrecisionSphere`, `RockNRoll`, `Hook`, `PeaceSign`, `Pistol`,
-`ExtendedHand` — is hidden from cycling; a fully custom TOML whose names match neither
-is exposed in full.
+`GetRecordingSessionState` returns the names as `available_movements`, and `GetControlManifest` lists them as the states
+of `vhi.control.gesture`. Take them from there, so your program follows if a later version has others. `SetControl`
+ignores upper and lower case; `StartRecordingTrajectory` wants the exact name.
 
-A gRPC client doesn't have to hard-code any of this: `GetRecordingSessionState` returns
-`available_movements`, which is the valid set. Discover, don't guess.
+## Choosing one
 
-## Cycling through the set
+In the window, ++arrow-left++ and ++arrow-right++ go through the list. After the last comes the first.
 
-The keyboard (++arrow-left++ / ++arrow-right++) walks the *currently
-available* movement list - the same list
-`GetRecordingSessionState.available_movements` returns. Cycling is **circular**: pressing ++arrow-right++ at the end of the
-list wraps to index 0, and ++arrow-left++ at index 0 wraps to the last entry.
-No "end of list" stop state, no error, no `applied=false`.
+A program commands a movement by its name, with `SetControl` to hold it or `StartRecordingTrajectory` to repeat it. There
+is no call for "the next one": the program goes through `available_movements` itself, in whatever order it wants.
 
-The programmatic equivalent is a standard discrete DOF with the desired name -
-which is also how a client *programmatically cycles* (it iterates over
-`available_movements` itself and issues a a discrete DOF for each). There is
-no "cycle by index" RPC by design: the client owns the iteration order so it
-can do something other than wrap-forward if needed (skip Rest, randomise,
-follow a predicted-class trajectory, etc.).
+## Other poses
 
-## The TOML config
-
-The actual joint poses live in a TOML file, not in code:
-
-- On first run VHI generates a default `user://movements.toml`
-  (`MovementConfigGenerator`).
-- `MovementConfigLoader` reads it into the in-memory pose set.
-- A `FileSystemWatcher` **hot-reloads** the file - edit the TOML and the hand
-  updates without restarting VHI.
-- The config path is the `ConfigFilePath` `[Export]` (default
-  `user://movements.toml`); a different file can also be loaded at runtime
-  from the control panel.
-
-This is the seam for customisation: to add or tweak a *named* movement, edit
-the TOML - no rebuild. See
-[Add a custom movement](../how-to/add-a-custom-movement.md).
-
-!!! info "Named movements vs. arbitrary poses"
-    The TOML route is for movements you can **name ahead of time**. If you
-    need to drive the control hand with an *arbitrary, runtime-generated* pose
-    (a data glove, another model, generated trajectories),
-    [publish a control-pose stream](control-hand-drivers.md) instead -
-    see [Stream a custom pose](../how-to/stream-a-custom-pose.md).
+The movements can't be changed. For any other pose, publish it as a stream: see
+[Stream a custom pose](../how-to/stream-a-custom-pose.md). A single value is enough to take over the hand, and a program
+that sends the same pose again and again holds it.

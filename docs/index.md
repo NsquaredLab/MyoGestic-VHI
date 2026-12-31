@@ -1,9 +1,9 @@
 # Virtual Hand Interface
 
 The **Virtual Hand Interface (VHI)** is a real-time 3D hand visualiser for
-HD-sEMG (high-density surface electromyography) experiments, built with
-**Godot 4.6 (.NET)** and **C#** for the [N-squared Lab](https://www.nsquared.tf.fau.de/)
-at FAU Erlangen-Nürnberg.
+HD-sEMG (high-density surface electromyography) experiments, made by the
+[N-squared Lab](https://www.nsquared.tf.fau.de/) at FAU Erlangen-Nürnberg. It is
+one small program for macOS, Windows and Linux.
 
 It renders **two hands** side by side:
 
@@ -16,7 +16,7 @@ It renders **two hands** side by side:
 Together they let an experimenter *cue* a movement and *see* what a myocontrol
 model predicts for it, frame by frame.
 
-![The Virtual Hand Interface - the control hand (left) holding a cued movement, the predicted hand (right) following a model's output streamed over LSL.](images/vhi-overview.png)
+![The Virtual Hand Interface: the control hand on the left holds the movement to copy, the predicted hand on the right follows a model's output.](images/vhi-overview.png)
 
 ## How it fits together
 
@@ -26,7 +26,7 @@ VHI splits its communication by *what kind of data it is*:
 
 - **Continuous time-series** (hand poses, predictions) flow over **LSL** - so
   they land in the experiment's recording alongside the EMG, on one clock.
-- **Discrete commands** ("play this movement", "freeze", "switch mode") flow
+- **Discrete commands** ("hold a fist", "repeat this movement", "a recording starts") flow
   over **gRPC** - typed, acknowledged, with presence signalling.
 
 Every DOF is its own LSL stream, named for its own address and one channel wide, so a
@@ -48,20 +48,23 @@ gRPC / LSL split.
 <div class="grid cards" markdown>
 
 - :material-rocket-launch: **[Getting Started](getting-started.md)** -
-  install Godot, restore, run, and see a hand move.
+  install it and see a hand move.
 
 - :material-sitemap: **[Concepts](concepts/index.md)** -
   the two hands, the LSL streams, the gRPC control plane, what drives the
   control hand, and the movement set.
 
 - :material-tools: **[How-to guides](how-to/index.md)** -
-  drive VHI from MyoGestic, stream a custom pose, add a movement, build &
-  export.
+  drive VHI from MyoGestic, stream a custom pose, build it yourself.
 
 - :material-book-open-variant: **[Reference](reference/index.md)** -
-  the full gRPC API, every LSL stream, and all configuration knobs.
+  the full gRPC API, every LSL stream, and what can be configured.
 
 </div>
+
+!!! warning "Coming from version 2?"
+    The wrist moves differently since 3.0, so wrist recordings from before and
+    after must not be mixed. See [Upgrading to 3.0](upgrading-to-v3.md).
 
 !!! note "New here?"
     Start with [Getting Started](getting-started.md). If you are integrating

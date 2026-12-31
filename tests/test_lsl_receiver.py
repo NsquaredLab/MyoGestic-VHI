@@ -2,11 +2,17 @@
 """
 LSL Test Receiver for Virtual Hand Interface
 
-This script receives data from the Godot hand visualization outlets.
+This script receives data from VHI's outlets.
 It displays the data being sent by the control and predicted hands.
 """
 
 import time
+
+import os
+import pathlib
+
+# Search on this computer only, like VHI. See docs/concepts/lsl-streams.md.
+os.environ.setdefault("LSLAPICFG", str(pathlib.Path(__file__).with_name("lsl_api.cfg")))
 
 try:
     from pylsl import StreamInlet, resolve_streams
@@ -64,7 +70,7 @@ def main():
     control_inlet, predicted_inlet = find_and_connect()
 
     if control_inlet is None and predicted_inlet is None:
-        print("\n❌ No hand data streams found. Make sure Godot is running!")
+        print("\n❌ No hand data streams found. Make sure VHI is running!")
         return
 
     print("\n📊 Receiving data... (Press Ctrl+C to stop)\n")

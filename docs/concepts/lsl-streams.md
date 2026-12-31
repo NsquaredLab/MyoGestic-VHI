@@ -4,30 +4,57 @@ VHI uses [Lab Streaming Layer](https://labstreaminglayer.org/) for all
 **continuous time-series** - hand poses in and out. Discrete commands go over
 [gRPC](grpc-control.md) instead.
 
-All LSL I/O lives in `LSLCommunicationController`. Streams are resolved **by
-name**; an inlet that isn't found yet is retried every few seconds, so VHI and
-its peer can start in any order.
+Streams are found **by name**, and VHI goes on looking for the ones that are missing, so
+VHI and its peer can start in any order.
 
 ## Where VHI looks
 
-**Hand Settings › Connection** decides where VHI looks for its streams:
+On **this computer** only. To take the streams of another computer instead, start VHI with
+[`--peer COMPUTER`](../reference/configuration.md#options).
 
-| Choice | Default on | liblsl config VHI writes |
-|---|---|---|
-| This computer | macOS, Linux | `ResolveScope = machine`, `KnownPeers = {127.0.0.1}` |
-| Another computer / its IP address | - | `ResolveScope = machine`, `KnownPeers = {<address>}` |
-| Searching the network | Android | liblsl's multicast discovery, IPv6 off |
+VHI writes this settings file for liblsl when it starts, and removes it at the end:
 
-A computer never searches the network: discovery multicast on Wi-Fi is what a
-Mac kernel-panicked under. The setting is saved in `user://connection.cfg`,
-and a change needs a restart, because liblsl reads its config once per process.
-`$VHI_LSLAPICFG` overrides it with a config file of your own; `$LSLAPICFG`
-does not reach VHI. Windows keeps liblsl's defaults.
+```ini
+[ports]
+IPv6 = disable
 
-Recording `VHI_Control` or `VHI_Predict` from the same machine (LabRecorder, a
-script) needs `KnownPeers = {127.0.0.1}` in that program's config too, or
-liblsl 1.18: on 1.16/1.17 machine-scope outlets answer a plain resolve one
-stream per machine. `tests/lsl_api.cfg` is a working config.
+[multicast]
+ResolveScope = machine
+Interfaces = {127.0.0.1}
+
+[lab]
+KnownPeers = {127.0.0.1}
+```
+
+`--peer` changes the last line. Each line has a reason:
+
+- `ResolveScope` and `IPv6` keep the search off the network. Searches over Wi-Fi have
+  crashed whole Macs in our lab.
+- `KnownPeers` asks every stream directly. Without it, liblsl 1.16 finds only one stream
+  per computer in this scope.
+- `Interfaces` keeps the search alive. liblsl lists the network adapters once, when it
+  starts, and if one of them is unplugged later, every search fails from then on, also
+  one on this computer.
+
+`$VHI_LSLAPICFG` names a settings file of your own to use instead. `$LSLAPICFG` does not
+reach VHI: MyoGestic sets it for itself, and VHI would inherit it.
+
+One search covers all streams that are missing, and there is never a second one at the same
+time. VHI searches every 5 s while a gRPC client is connected or streams come and go.
+Otherwise the wait doubles up to 30 s.
+
+### Reading VHI's outlets
+
+MyoGestic, and any program with liblsl's normal settings, finds `VHI_Control` and
+`VHI_Predict` on the same computer without help. Two cases need `KnownPeers = {127.0.0.1}`
+in the reading program's liblsl settings:
+
+- the program itself looks only on its own computer (`ResolveScope = machine`) with liblsl
+  1.16 or 1.17, or
+- a firewall on this computer drops broadcasts, as `ufw` does on Ubuntu when it is turned on.
+
+Otherwise it finds only one of the two streams. `tests/lsl_api.cfg` is a settings file that
+works in both.
 
 ## Inlets - what VHI consumes
 
@@ -56,10 +83,13 @@ opened. Tolerating a wider one would mean reading element zero of somebody's
 whole-pose frame, which is the thumb — and rendering the thumb on every DOF is
 exactly the sort of wrong that never reports itself.
 
+If two streams have the same name, VHI takes the one that was started last: a program that
+was stopped can leave its stream behind for a while.
+
 The inlet rate is **whatever the producer pushes**, per stream. MyoGestic's
 default prediction loop runs at ~32 Hz, but VHI itself doesn't impose or assume
 a rate - it applies whatever arrives, optionally blends toward it (see
-[`SetPresentation`](grpc-control.md)), and renders at its own physics tick.
+[`SetPresentation`](grpc-control.md)), and moves the hands 60 times a second.
 
 ### Nothing waits for a whole pose
 
@@ -98,8 +128,7 @@ always published.
     The inlets carry the **commanded timeline**, one per DOF, at whatever rate
     each producer pushes (~32 Hz for a MyoGestic model). The outlets carry the
     **displayed-pose timeline** (whatever VHI is rendering, 60 Hz). They are not the same signal: the
-    outlets are an interpolated, smoothed, mode-aware view of what reached
-    the screen. For frame-accurate experiment recording, treat `VHI_Predict`
+    outlets describe the hands as they are shown, smoothing included. For frame-accurate experiment recording, treat `VHI_Predict`
     / `VHI_Control` as the authoritative record of what the participant *saw*,
     and the inlets as the *cause*. Record both - LSL's XDF format is
     designed for exactly this heterogeneous-rate, multi-stream case
@@ -108,9 +137,9 @@ always published.
 !!! warning "gRPC commands don't appear on LSL"
     Discrete commands go over [gRPC](grpc-control.md), not LSL, so they have
     no LSL timestamps and don't show up in an XDF recording. The *effect*
-    of a command (a movement starts, a freeze is engaged) becomes visible
-    on `VHI_Control` at the next physics tick - but rejected commands
-    (`applied=false`) and exact a discrete DOF-issued instants are not in
+    of a command (a movement starts, a hand rests) becomes visible
+    on `VHI_Control` within a sixtieth of a second - but rejected commands
+    (`applied=false`) and the exact times of commands are not in
     the LSL record. If experiment integrity requires that timeline, log
     enqueue and ack timestamps client-side (see the
     [gRPC API reference](../reference/grpc-api.md)).

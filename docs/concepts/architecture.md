@@ -1,115 +1,80 @@
 # Architecture
 
-VHI is a single Godot 4.6 (.NET) scene. Everything below lives under one root
-`Node3D`, `Main`, in `scenes/HandMain.tscn`.
+VHI is one small program without a game engine. Its code is in `blood/`, about 1,800 lines, written in
+[Blood](https://github.com/anomalyco/blood).
 
-## Scene tree
-
-```text
-Main (Node3D)
-├── WorldEnvironment
-├── LSLCommunicationController   # all LSL I/O - inlets + outlets
-├── GrpcControlServer            # in-process gRPC server (Kestrel)
-├── ControlHand (ControlHandSkeleton)    # ground-truth / commanded hand
-├── PredictedHand (PredictedHandSkeleton)  # model-output hand
-├── Camera3D
-├── MovementUI                   # on-screen movement/state label
-├── Logo
-├── DirectionalLight3D
-└── ControlPanel                 # runtime UI: speed, smoothing
-```
-
-Each piece is one `Node` with one job:
-
-| Node | Responsibility |
-|---|---|
-| `LSLCommunicationController` | Resolves one inlet per DOF, applies each sample to its hand as it arrives, and publishes the `VHI_Control` / `VHI_Predict` outlets. See [LSL streams](lsl-streams.md). |
-| `GrpcControlServer` | Hosts the `VhiControl` gRPC service in-process. See [gRPC control plane](grpc-control.md). |
-| `ControlHandSkeleton` | Drives the control hand - predefined movements, streamed pose, or idle. See [The two hands](hands.md). |
-| `PredictedHandSkeleton` | Renders the predicted hand from its per-DOF `vhi.prediction.*` streams, with optional blending. |
-| `ControlPanelUI` | Runtime sliders/toggles for speed, hold/rest times, smoothing, plus buttons to load or open the movement-config TOML. |
-
-!!! note "`LSLWrapper`"
-    `LSLCommunicationController` never touches SharpLSL directly - it goes
-    through `src/LSLWrapper.cs`, which loads the SharpLSL assembly and calls
-    into it by **reflection**. This is deliberate: loading SharpLSL's types
-    eagerly inside Godot's host triggers a static-initialisation hang.
-
-## Skeleton mapping
-
-Both hands use the same FBX models (`models/WVRLeftHand_1106_ASCII.fbx`,
-`WVRRightHand_…`). Each FBX has a **26-bone** skeleton named
-`WaveBone_1 … WaveBone_24`, but VHI only animates a **16-joint** subskeleton -
-the wrist plus three joints per finger:
-
-```text
-index  joint              FBX bone
-  0    wrist               WaveBone_1
-  1-3  thumb  prox/mid/dist WaveBone_3 / 4 / 5
-  4-6  index  prox/mid/dist WaveBone_7 / 8 / 9
-  7-9  middle prox/mid/dist WaveBone_12 / 13 / 14
- 10-12 ring   prox/mid/dist WaveBone_17 / 18 / 19
- 13-15 pinky  prox/mid/dist WaveBone_22 / 23 / 24
-```
-
-At `_Ready()` each skeleton builds a `boneName → boneIndex` map by
-`FindBone`-ing those names. Poses are applied as per-joint Euler rotations
-(degrees → radians → quaternion → `SetBonePoseRotation`). Each hand holds the nine
-standard values it was last commanded to, and those nine (see
-[LSL streams](lsl-streams.md)) are expanded across these 16 joints by the per-joint
-gains in `Vhi.StandardPose.AtPlusOne` — the degrees each joint reaches at standard `+1`.
-
-## Threading model
-
-Godot's scene tree is single-threaded. Both communication layers do their
-blocking work off the main thread and marshal results back:
+## Three tasks
 
 ```mermaid
-flowchart TB
-    subgraph bg["Background threads"]
-        lslresolve["LSL resolve / pull<br/>(Task.Run)"]
-        grpc["gRPC handlers<br/>(Kestrel thread pool)"]
+flowchart LR
+    subgraph vhi["VHI"]
+        search["Search<br/>looks for streams"]
+        clock["Clock<br/>60 turns a second"]
+        window["Window<br/>draws, takes keys"]
     end
-    subgraph main["Godot main thread"]
-        process["_Process / _PhysicsProcess"]
-        bones["bone updates, scene state"]
-    end
-    lslresolve -- "CallDeferred" --> process
-    grpc -- "InvokeOnMainThread queue" --> process
-    process --> bones
+    search -- "open inlets" --> clock
+    clock -- "newest pose" --> window
+    window -- "keys" --> clock
+    client["gRPC client"] <--> clock
+    lslin["pose streams"] --> clock
+    clock --> lslout["VHI_Control, VHI_Predict"]
 ```
 
-- **LSL** - stream resolution blocks for ~1 s, so it runs on a `Task.Run`
-  background thread; `CallDeferred` marshals logging and state changes back to
-  the main thread. Sample *pulls* are non-blocking and happen in `_Process`.
-- **gRPC** - handler methods run on Kestrel's thread pool. Each one hands a
-  closure to `GrpcControlServer.InvokeOnMainThread`, which enqueues it; the
-  queue is drained every frame in `_Process` and the result is returned to the
-  caller via a `TaskCompletionSource`. So every scene mutation still happens on
-  the main thread, and the unary RPC still gets its synchronous ack.
+The **clock** owns both hands and everything that moves them. Each of its 60 turns a second takes the newest sample of
+every stream, answers gRPC calls, handles the keys, moves the hands on, and sends one sample on each outlet. Nothing in
+it waits: calls and streams that have nothing to say are skipped.
 
-## The .NET hosting workaround
+The **window** draws the newest pose, and only if it changed. A window can get stuck for seconds, for example while
+somebody drags its edge. Because the clock is a task of its own, streams and recordings don't notice.
 
-VHI's gRPC server uses `Grpc.AspNetCore` (Kestrel), which depends on the
-**ASP.NET Core shared framework**. Godot's managed host does not follow the
-standard .NET shared-framework probing rules
-([godotengine/godot#112701](https://github.com/godotengine/godot/issues/112701)),
-so those assemblies fail to load by default.
+The **search** asks for [streams that are still missing](lsl-streams.md#where-vhi-looks) and opens and closes the inlets,
+because each of these can block for seconds.
 
-`src/SharedFrameworkAssemblyLoader.cs` fixes this: a `[ModuleInitializer]`
-registers an `AssemblyLoadContext.Resolving` handler that probes the on-disk
-.NET shared-framework directories. It runs before any ASP.NET Core type is
-JITed, so Kestrel loads cleanly. You never call it directly - it just has to
-exist in the assembly.
+After a pause, for example because the computer slept, the clock goes on from now. It doesn't send the missed samples.
 
-This matters for [exporting](../how-to/build-and-export.md): see the macOS
-hardened-runtime note there.
+## Files
 
-## gRPC code generation
+| File | Does |
+|---|---|
+| `rig.blood` | bones, values to degrees and back, the movements, bending the hand's surface |
+| `control.blood` | what the two hands do: movements, keys, streamed values, smoothing |
+| `lsl.blood` | streams in and out, the search, liblsl's settings |
+| `remote.blood` | connections and calls over gRPC, without knowing what a call means |
+| `service.blood` | the eight calls of `proto/remote_control.proto` |
+| `clock.blood` | the 60 Hz task, and what it shares with the window |
+| `draw.blood`, `window.blood` | the picture, the window and its files |
+| `main.blood` | options, start and end |
 
-The C# gRPC types - the `RemoteControl` server stub and the request/reply
-messages - are **generated at build time** by `Grpc.Tools` from
-`proto/remote_control.proto` (see the `<Protobuf>` item in `VHI_godot.csproj`).
-The `.proto` is the authoritative contract; there are no hand-written stub files in
-the repo. Edit the `.proto` and rebuild to regenerate them. MyoGestic vendors
-its own copy of the same `.proto` and regenerates its Python stubs separately.
+The gRPC messages are generated from `proto/remote_control.proto` into `blood/generated/`. The `.proto` is the contract.
+MyoGestic keeps its own copy and generates its Python code from that.
+
+## The hand
+
+Both hands on the screen are the same left hand, from `models/WVRLeftHand_1106_ASCII.fbx`. It has 26 bones named
+`WaveBone_1` and so on. VHI moves the wrist, three joints per finger, and the thumb's metacarpal:
+
+```text
+index  joint                        bone in the model
+  0    wrist                        WaveBone_1
+  1-3  thumb  from the palm out     WaveBone_3 / 4 / 5
+  4-6  index                        WaveBone_7 / 8 / 9
+  7-9  middle                       WaveBone_12 / 13 / 14
+ 10-12 ring                         WaveBone_17 / 18 / 19
+ 13-15 pinky                        WaveBone_22 / 23 / 24
+  -    thumb's metacarpal           WaveBone_2
+```
+
+A hand holds nine standard values. `AT_PLUS_ONE` in `rig.blood` says how many degrees each joint turns at `+1`, and the
+[LSL reference](../reference/lsl-reference.md#the-nine-dofs) lists which value moves which joint. What an outlet sends is
+computed back from the degrees that are shown.
+
+## Drawing
+
+Blood has a library for windows and flat shapes, but none for 3D. So VHI bends the hand's surface itself, lights each
+corner, sorts the triangles from back to front and gives them to the window library, which draws them on the graphics
+card. Colours and light are those of the Godot version, and `tests/pictures.py` compares the two.
+
+Where two fingers push into each other, sorting whole triangles can leave a ragged edge. You can see it at the grey thumb
+in a streamed fist. It is only in the picture: no value is affected.
+
+A hand that streams at 32 poses a second is drawn 32 times a second, and a still one not at all.

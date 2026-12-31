@@ -5,64 +5,62 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.0.0] - not released yet
+
+**VHI is a new, small program, written in [Blood](https://github.com/anomalyco/blood) instead of Godot and C#.** Streams,
+gRPC calls and values are those of 2.1, and MyoGestic drives it unchanged.
+[Upgrading to VHI 3.0](https://nsquaredlab.github.io/MyoGestic-VHI/upgrading-to-v3/) has the details.
+
+### Breaking
+
+- **The wrist moves around the right axes, so wrist recordings and models from before and after must not be mixed.** Up
+  to 2.1, abduction rolled the hand and rotation turned it like the hand of a clock. Now abduction tilts it towards the
+  thumb, and rotation turns it about its long axis. The numbers in the stream are the same, but the participant copied
+  another movement. Wrist flexion and the fingers are unchanged. MyoGestic doesn't save which VHI made a recording:
+  write the version down with every wrist session.
+- **The outlets have new source names**, `control_hand_003_standard` and `predicted_hand_002`, and a new metadata entry
+  `wrist_axes = anatomical`, so that recordings can be told apart. `config_file` says `built-in`.
+- **No settings panel.** Speed and times come with `StartRecordingTrajectory`, smoothing with `SetPresentation`.
+- **No movement file.** `movements.toml` is not read any more, the 17 movements are built in. For other poses, publish
+  `vhi.control.pose.*` streams. `PrecisionSphere`, `RockNRoll`, `Hook`, `PeaceSign`, `Pistol` and `ExtendedHand` are gone.
+- **No Android app.**
+- **Starting from the source folder through `GODOT_BIN` is over.** `VHI_PATH` names the folder with the unpacked program.
+- It needs macOS 14.4 or newer, or on Linux a system as new as Ubuntu 24.04.
+- **On Linux the screen is not kept on** while VHI runs. On a Mac and on Windows it still is.
 
 ### Added
 
-- **Connection setting** in Hand Settings: where VHI looks for its pose streams, with a live
-  count of them and a chip beside the panel's chevron that shows the count while the panel
-  is collapsed. A computer looks on **this computer** by default, or at **another computer**
-  by its address. A phone **searches the network** by default, or asks one address. Saved in
-  `user://connection.cfg`; a change needs a restart (on Android: reopening the app),
-  because liblsl reads its config once per process.
-
-### Fixed
-
-- **Thumb abduction is visible.** The channel only turned joints 1 and 2 on Z, and Z runs
-  along each thumb bone: a +30° roll and a -35° roll back, so a cued abduction looked like
-  rest. Abduction happens at the carpometacarpal joint, and the thumb's metacarpal
-  (`WaveBone_2`) was never animated. Above 0 the channel now also turns that bone, up to
-  45° at standard `+1`, about the axis that lifts the thumb straight out of the palm plane
-  (palmar abduction, as the Prensilia Azzurra's thumb rotates); the axis is computed from
-  the rig's rest pose. With flexion the thumb now comes across the palm in opposition.
-  Below 0 nothing changes, so the Fist looks the same. The bone is outside the 16 joints,
-  so read-backs, sweeps and the contract suite's expected degrees are unchanged, and the
-  suite does not see it.
-- **A thumb raised toward the camera is no longer cut open.** The orthographic camera sat
-  0.383 above the hands with a 0.05 near plane; it now sits at 1.0, which changes nothing
-  else in the picture.
-- **Android builds again.** The gRPC control server runs on ASP.NET Core, which has no
-  Android runtime pack (`NETSDK1082`), so every Android export had failed since gRPC
-  arrived. An Android build now leaves gRPC out (`GODOT_ANDROID`) and follows its pose
-  streams over LSL alone. Verified on a Galaxy S26 Ultra (Android 17): with the Connection
-  set to a Mac's Tailscale address, all nine prediction streams connected and the hand
-  followed them.
+- **The window says what to do:** the movement's name, what to do now, and a bar with the closing, holding, opening and
+  resting to come. The predicted hand is faded while no prediction arrives. B switches between a blue and a dark
+  background.
+- **`--peer COMPUTER`** takes the streams of another computer.
+- A logo and icon of its own. On Linux, `add-to-menu.sh` puts it into the applications menu.
 
 ### Changed
 
-- **A computer no longer sends LSL discovery over the network.** VHI's own liblsl config is
-  now `ResolveScope = machine` plus `KnownPeers = {127.0.0.1}`, or the chosen computer's
-  address. Until now it pinned multicast to the first physical interface: that kept
-  discovery off VPN tunnels but not off Wi-Fi, and a Mac kernel-panicked in its Wi-Fi driver
-  (2026-10-29) with the pin on, while VHI was idle-resolving. Machine scope alone finds one
-  stream per machine on liblsl 1.16/1.17; `KnownPeers` asks each outlet on its own port,
-  verified with 18 streams over 3 processes and with VHI against a producer on liblsl's
-  network defaults.
-- **`$LSLAPICFG` no longer reaches VHI's liblsl; `$VHI_LSLAPICFG` does.** MyoGestic sets
-  `LSLAPICFG` at import, to a config that only quiets logging, and VHI inherited it when
-  MyoGestic launched it. So in every MyoGestic session VHI ran liblsl's defaults: IPv6 on,
-  discovery on every interface. Consumers on the same machine that read `VHI_Control` or
-  `VHI_Predict` (a recorder, `tests/`) need `KnownPeers = {127.0.0.1}` too, or liblsl
-  1.18, which fixes machine-scope discovery itself. `tests/lsl_api.cfg` is that config.
-- **Hand Settings scrolls and runs to the bottom of the window.** It used to be a fixed
-  393 px box whose content spilled over the logos once it outgrew it.
-- **Thumb flexion now twists the metacarpal into opposition** (joint 1, Y, up to +40° at
-  standard `+1`). Without it a fully flexed thumb stopped on the index tip whatever its
-  abduction, so no pose could put the tip between index and middle for a three-finger
-  pinch. With it, abduction `0` lands the tip there and `-1` keeps it on the index. Every
-  read-back (`VHI_Control`, `VHI_Predict`, sweeps) uses only X and Z, so recorded values and
-  the contract's expected degrees are unchanged; what changes is the rendered thumb of every
-  pose with thumb flexion, Fist included.
+- **Smaller and lighter.** On a Mac, still hands take 1 % of a processor core and 51 MB of memory, and hands that
+  follow 32 poses a second 7 % and 170 MB. For 2.1.0 it was 19 % and 817 MB, and 29 % and 830 MB. The download is 2
+  to 6 MB instead of 160 MB.
+- **VHI looks for streams on its own computer only.** Searching the network over Wi-Fi has crashed Macs in our lab.
+- **`$LSLAPICFG` no longer reaches VHI's liblsl; `$VHI_LSLAPICFG` does.** MyoGestic sets `LSLAPICFG` for itself, and VHI
+  inherited it when MyoGestic started it. VHI ends with an error if the file is missing or empty.
+- **While a gRPC client is connected, VHI looks for missing streams every 5 s** instead of up to every 30 s.
+- **Of two streams with the same name, the one started last wins.** A program that was stopped can leave its stream
+  behind for a while.
+- **Thumb flexion also turns the thumb towards the fingers**, up to 40° at `+1`, so the tip can reach between index and
+  middle finger for a three-finger pinch. Published values don't change.
+
+### Fixed
+
+- **Thumb abduction can be seen.** It only rolled the thumb about its own length. Above 0 it now also turns the
+  metacarpal, up to 45° out of the palm. Published values don't change.
+- **Unplugging a network adapter no longer stops VHI from finding streams.** liblsl lists the adapters once, and when one
+  was gone, every later search failed until VHI was started again.
+- **`SweepControl` takes as long as asked.** It took up to one and a half times as long, so MyoGestic gave up on long ones.
+- **A pose stream that takes over the control hand ends a running recording trajectory at once**, and
+  `GetRecordingSessionState` says so.
+- **The keys work again after MyoGestic ended in the middle of a recording.**
+- **A second VHI says that the port is taken and ends**, instead of running without gRPC.
 
 ## [2.1.0] - 2026-09-12
 

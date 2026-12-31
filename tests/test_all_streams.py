@@ -3,6 +3,12 @@
 Test script to monitor all VHI LSL streams.
 """
 
+import os
+import pathlib
+
+# Search on this computer only, like VHI. See docs/concepts/lsl-streams.md.
+os.environ.setdefault("LSLAPICFG", str(pathlib.Path(__file__).with_name("lsl_api.cfg")))
+
 try:
     from pylsl import StreamInlet, resolve_byprop
     print("✅ pylsl imported successfully")
@@ -35,7 +41,7 @@ def main():
             print(f"❌ Error connecting to {stream_name}: {e}")
 
     if not inlets:
-        print("\n❌ No VHI streams found. Make sure Godot VHI app is running with outlets enabled.")
+        print("\n❌ No VHI streams found. Make sure VHI is running.")
         return
 
     print(f"\n📡 Monitoring {len(inlets)} stream(s)...\n")

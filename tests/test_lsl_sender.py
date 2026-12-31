@@ -2,7 +2,7 @@
 """
 LSL Test Sender for Virtual Hand Interface
 
-This script sends test data to the Godot hand visualization via LSL.
+This script sends test data to VHI via LSL.
 It simulates EMG predictions with smooth sinusoidal movements.
 
 One outlet per DOF, named for its address and one channel wide — the shape VHI
@@ -12,6 +12,12 @@ nine so the patterns below have a whole hand to animate.
 
 import time
 import numpy as np
+
+import os
+import pathlib
+
+# Search on this computer only, like VHI. See docs/concepts/lsl-streams.md.
+os.environ.setdefault("LSLAPICFG", str(pathlib.Path(__file__).with_name("lsl_api.cfg")))
 
 try:
     from pylsl import StreamInfo, StreamOutlet
