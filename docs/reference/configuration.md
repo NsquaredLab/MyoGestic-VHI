@@ -1,6 +1,6 @@
 # Configuration
 
-Speed, times, smoothing and background are chosen in [the window](#in-the-window). For the rest there are options and one
+Speed, times, smoothing, the side of the hands and the background are chosen in [the window](#in-the-window). For the rest there are options and one
 variable.
 
 ## Options
@@ -42,6 +42,7 @@ was used last by one step.
 | **Rest**: time at rest | 1 s | 0 to 10 s | the same, `rest_time_s` |
 | **Smoothing** of the predicted hand | off | on or off | `SetPresentation`, `blend` |
 | **Delay** of the smoothing | 0.2 s | 0.05 to 1 s | the same, `blend_speed`, which is 1 / this |
+| Hands, left or right | left | ++h++ | - |
 | Background, blue or dark | blue | ++b++ | - |
 
 VHI remembers what is chosen in the window, in the folder `vhi` in `~/.config`, on Windows in `%APPDATA%`. The settings
@@ -54,6 +55,10 @@ remember them. While MyoGestic records, the settings can't be opened.
     `StartRecordingTrajectory` leaves a time alone if it gets a negative number, and the frequency if it gets 0 or less.
     MyoGestic's `start_trajectory` sends exactly that unless it is given times. Then the speed, hold and rest chosen in the
     window count, also those from last week. For the same recording every time, give all three.
+
+!!! note "Recordings don't say which side was shown"
+    A left and a right hand in the same pose have the same values, and "towards the thumb" is true for both. So the
+    streams are the same too. Write the side down with every session.
 
 !!! warning "Smoothing changes what is recorded"
     `VHI_Predict` carries the hand as it is shown, so with smoothing on it is calmer and later than the model's output. The

@@ -4,6 +4,8 @@ namespace vhi
 @derive(Copy, Eq) pub enum Msg {
     Press { key: Key }
     Background
+    /// Left hands or right ones.
+    Side
     /// Opens the settings or closes them.
     Open
     Turn { what: Setting, to: f32 }
@@ -26,6 +28,8 @@ namespace vhi
     /// MyoGestic records, so the keys are off.
     session: bool = false
     dark: bool = false
+    /// Both hands are right hands.
+    right: bool = false
     settings: Settings = Settings {}
     w: f32
     h: f32
@@ -84,6 +88,7 @@ pub struct Picture {
     /// The settings are open.
     open: bool
     dark: bool
+    right: bool
     logo: ui.ImageId
     tris: Vec<ui.engine.TriInst>
     points: Vec<Point>
@@ -100,7 +105,7 @@ pub struct Picture {
 
 pub fn Picture.new() -> Picture {
     Picture {
-        last: .None, plain: false, pressed: [], turned: [], open: false, dark: false, logo: ui.ImageId.none(), tris: [], points: [], corners: [], front: [], order: []
+        last: .None, plain: false, pressed: [], turned: [], open: false, dark: false, right: false, logo: ui.ImageId.none(), tris: [], points: [], corners: [], front: [], order: []
         skin: shades(0.95, 0.76, 0.65, .None), grey: shades(0.6652, 0.6652, 0.6652, .None)
         faint: shades(0.6652, 0.6652, 0.6652, .Some(BLUE.ground)), faint_dark: shades(0.6652, 0.6652, 0.6652, .Some(DARK.ground))
     }
@@ -155,8 +160,9 @@ fn corner(v: Point, rough: f32, w: f32, h: f32, s: f32) -> Corner {
 /// The size of the hands: as high as the window, unless it is narrower than 16:9.
 fn size_of(w: f32, h: f32) -> f32 { std.num.min<f32>(h, w * 9.0 / 16.0) }
 
-/// Skins one hand, and lists its corners and the triangles that face the camera.
-fn Picture.add(mut p: Picture, m: Model, pose: Pose, root: Mat, rough: f32, first: u64, w: f32, h: f32) {
+/// Skins one hand, and lists its corners and the triangles that face the camera. With `mirror` it is
+/// turned from left to right about that place on the screen, which makes it a right hand.
+fn Picture.add(mut p: Picture, m: Model, pose: Pose, root: Mat, rough: f32, first: u64, w: f32, h: f32, mirror: Option<f32>) {
     let s = size_of(w, h)
     let place = bones(m, pose)
     let move_by = Vec.with_capacity<Mat>(m.binds.len())
@@ -186,11 +192,17 @@ fn Picture.add(mut p: Picture, m: Model, pose: Pose, root: Mat, rough: f32, firs
         let half = Point { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, z: (a.z + b.z) * 0.5, p: a.p + b.p, q: a.q + b.q, r: a.r + b.r }
         p.corners.push(corner(half, rough, w, h, s))
     }
+    // In a mirror a triangle's corners go round the other way.
+    let way = 1.0f32
+    if mirror is .Some(at) {
+        way = -1.0
+        for i in base..p.corners.len() { p.corners[i].x = 2.0 * at - p.corners[i].x }
+    }
     for t in 0..m.tri.len() / 3 {
         let a = p.corners[base + m.tri[t * 3]]
         let b = p.corners[base + m.tri[t * 3 + 1]]
         let c = p.corners[base + m.tri[t * 3 + 2]]
-        let faces = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) > 0.0
+        let faces = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) * way > 0.0
         p.front.push(faces)
         // Depth first, then the triangle's number, so equal depths never swap.
         if faces { p.order.push((((a.z + b.z + c.z) / 3.0 + 4.0) * 100_000_000.0).to_u64() * 65536 + first + t) }
@@ -207,9 +219,11 @@ fn Picture.hands(mut p: Picture, m: Model, s: Shown) {
     p.order.clear()
     p.tris.clear()
     let per = m.tri.len() / 3
-    p.add(m, s.control, CONTROL, 0.7, 0, s.w, s.h)
+    // The middle of each half.
+    let (middle, off) = (s.w * 0.5, size_of(s.w, s.h) * 4.0 / 9.0)
+    p.add(m, s.control, CONTROL, 0.7, 0, s.w, s.h, if s.right { .Some(middle - off) } else { .None })
     let count = p.corners.len()
-    p.add(m, s.predicted, PREDICTED, 1.0, per, s.w, s.h)
+    p.add(m, s.predicted, PREDICTED, 1.0, per, s.w, s.h, if s.right { .Some(middle + off) } else { .None })
     p.order.sort_u64()
     for i in 0..p.order.len() {
         let n = p.order[i] % 65536
@@ -244,7 +258,7 @@ pub fn Picture.update(mut p: Picture, m: Model, move s: Shown) -> bool {
     let hands = true
     if p.last is .Some(l) {
         if l == s { return false }
-        hands = l.control != s.control || l.predicted != s.predicted || l.live != s.live || l.dark != s.dark || l.w != s.w || l.h != s.h
+        hands = l.control != s.control || l.predicted != s.predicted || l.live != s.live || l.dark != s.dark || l.right != s.right || l.w != s.w || l.h != s.h
     }
     if hands { p.hands(m, s) }
     p.last = .Some(move s)
@@ -307,6 +321,7 @@ pub fn draw(p: Picture, mut v: ui.View<Msg>) {
         v.tri(ui.engine.tri_solid(0.0, 0.0, s.w, 0.0, 0.0, s.h, ui.Color.clear(), 1.0, ui.engine.NO_CLIP, 0u32))
         v.key(.Char { ch: 98 }, ui.Mods {}, Msg.Background)
         v.key(.Char { ch: 115 }, ui.Mods {}, Msg.Open)
+        v.key(.Char { ch: 104 }, ui.Mods {}, Msg.Side)
         v.key(.Left, ui.Mods {}, Msg.Press { key: .Left })
         v.key(.Right, ui.Mods {}, Msg.Press { key: .Right })
         v.key(.Down, ui.Mods {}, Msg.Press { key: .Down })
@@ -369,11 +384,12 @@ fn foot(mut v: ui.View<Msg>, p: Picture, s: Shown, t: Theme, k: f32) {
         let small = bold(mut v, 19.0 * k, t.soft)
         v.text("session", "Recording. MyoGestic moves the hand.", small)
     } else {
-        v.row("keys", ui.Box { w: .Hug, gap: 24.0 * k, align: .Center }) { mut v =>
+        v.row("keys", ui.Box { w: .Hug, gap: 20.0 * k, align: .Center }) { mut v =>
             key(mut v, "← →", "Choose", t, k)
             key(mut v, "↓", "Start", t, k)
             key(mut v, "↑", "Stop", t, k)
             key(mut v, "Space", "Freeze", t, k)
+            key(mut v, "H", if s.right { "Left" } else { "Right" }, t, k)
             key(mut v, "B", if s.dark { "Blue" } else { "Dark" }, t, k)
             v.row("open", ui.Box.hug()) { mut v => v.on_click(Msg.Open); key(mut v, "S", "Settings", t, k) }
         }

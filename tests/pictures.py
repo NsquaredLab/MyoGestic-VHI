@@ -1,6 +1,8 @@
 """Compare pictures of the hands with the ones Godot drew: `python tests/pictures.py DIR [--inside]`.
 
-DIR holds rest.png, fist.png, pinch.png and pointing.png. Exits 0 when all of them match.
+DIR holds rest.png, fist.png, pinch.png and pointing.png, and the same with right hands as
+rest-right.png and so on. Godot drew only left hands, so a right one has to look like a left one in
+a mirror. Exits 0 when all of them match.
 Each half of the picture holds one hand and is judged on its own, so a missing hand fails.
 A hole of a single pixel inside a hand fails too.
 
@@ -58,22 +60,24 @@ def holes(image: np.ndarray) -> int:
 def main(folder: str, inside: bool) -> int:
     bad = 0
     for name in ("rest", "fist", "pinch", "pointing"):
-        saved = SAVED / f"{name}.png"
-        old = load(saved)
+        old = load(SAVED / f"{name}.png")
         height, width = old.shape[:2]
-        path = pathlib.Path(folder) / f"{name}.png"
-        new = load(path, (width, height))
-        if found := holes(load(path)):
-            bad += 1
-            print(f"BAD {name:8} {found} holes")
-        for side, half in (("left", np.s_[:, : width // 2]), ("right", np.s_[:, width // 2 :])):
-            overlap, typical, far = judge(old[half], new[half], inside)
-            ok = overlap >= 0.998 and typical <= 2 and far <= 0.005
-            bad += not ok
-            print(
-                f"{'ok ' if ok else 'BAD'} {name:8} {side:5} outline {overlap:.4f}, "
-                f"typical {typical:.0f} of 255, far off {far:.2%}"
-            )
+        for hands in ("left", "right"):
+            path = pathlib.Path(folder) / (f"{name}.png" if hands == "left" else f"{name}-right.png")
+            new = load(path, (width, height))
+            if found := holes(load(path)):
+                bad += 1
+                print(f"BAD {name:8} {hands:5} hands, {found} holes")
+            halves = (("copy", np.s_[:, : width // 2]), ("prediction", np.s_[:, width // 2 :]))
+            for side, half in halves:
+                is_now = new[half] if hands == "left" else new[half][:, ::-1]
+                overlap, typical, far = judge(old[half], is_now, inside)
+                ok = overlap >= 0.998 and typical <= 2 and far <= 0.005
+                bad += not ok
+                print(
+                    f"{'ok ' if ok else 'BAD'} {name:8} {hands:5} {side:10} outline {overlap:.4f}, "
+                    f"typical {typical:.0f} of 255, far off {far:.2%}"
+                )
     return 1 if bad else 0
 
 

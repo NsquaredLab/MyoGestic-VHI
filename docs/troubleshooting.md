@@ -126,9 +126,10 @@ Since 3.0, wrist abduction tilts the hand and rotation turns it about its long a
 names say. Up to 2.1 the two were swapped. Don't mix recordings from before and after: see
 [Upgrading to VHI 3.0](upgrading-to-v3.md).
 
-## Both hands are left hands
+## The hands are left hands, and I need right ones
 
-Yes. There is no right hand and no setting for it.
+Click the window and press ++h++. Both hands change, and VHI remembers it. While MyoGestic records, the key does nothing.
+VHI 3.0 and older have only left hands.
 
 ## The grey thumb has a ragged edge
 

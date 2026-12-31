@@ -1,7 +1,7 @@
 /// The eight calls of `proto/remote_control.proto`.
 namespace vhi
 
-const VERSION: str = "3.0.0"
+const VERSION: str = "3.1.0"
 /// One stream for each degree of freedom, named for its address. MyoGestic checks this number.
 const VOCABULARY: str = "2"
 const GESTURE: str = "vhi.control.gesture"

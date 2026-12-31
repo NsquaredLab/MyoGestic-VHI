@@ -54,7 +54,7 @@ screen stays on while VHI runs.
 
 When the window opens, both hands are at rest. VHI is waiting for input. Three ways to move them:
 
-=== "Keyboard (left hand)"
+=== "Keyboard (hand to copy)"
 
     Click the window, then:
 
@@ -64,12 +64,13 @@ When the window opens, both hands are at rest. VHI is waiting for input. Three w
     | :material-arrow-down: | start it: close, hold, open, rest, and again |
     | :material-arrow-up: | stop, back to rest |
     | ++space++ | freeze the hand where it is, or let it go again |
+    | ++h++ | left or right hands |
     | ++b++ | blue or dark background |
     | ++s++ | open or close the [settings](reference/configuration.md#in-the-window): speed, hold, rest and smoothing |
 
     While MyoGestic records, the keys for the hand and the settings do nothing.
 
-=== "LSL (right hand)"
+=== "LSL (predicted hand)"
 
     From a copy of this repository, with [uv](https://docs.astral.sh/uv/) installed:
 
@@ -77,10 +78,10 @@ When the window opens, both hands are at rest. VHI is waiting for input. Three w
     uv run --group test python tests/test_lsl_sender.py
     ```
 
-    It publishes the nine `vhi.prediction.*` streams, one per degree of freedom, and the right hand follows them. A real
+    It publishes the nine `vhi.prediction.*` streams, one per degree of freedom, and the grey hand follows them. A real
     program publishes only the ones it drives. See [LSL streams](concepts/lsl-streams.md) for the names.
 
-=== "gRPC (left hand)"
+=== "gRPC (hand to copy)"
 
     Command the control hand by name. VHI declares `vhi.control.gesture` as a discrete control, so you map a name of your
     own onto it and select a state:
