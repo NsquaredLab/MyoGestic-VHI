@@ -85,8 +85,6 @@ def start_vhi(*args: str, binary: pathlib.Path = VHI_BIN, env: dict | None = Non
         proc = subprocess.Popen(
             [str(binary), *args], stdout=handle, stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL, env=env,
-            # Lets a test send CTRL_BREAK to the program and not to itself.
-            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
         )
     proc.log = log
     deadline = time.monotonic() + STARTUP_TIMEOUT_S

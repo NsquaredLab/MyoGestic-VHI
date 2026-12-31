@@ -17,7 +17,7 @@ Package {
         Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
     ffi: Ffi {
-        symbols: ["lsl_*", "setenv", "_putenv_s", "vhi_mac_setup"]
+        symbols: ["lsl_*", "setenv", "_putenv_s", "vhi_mac_setup", "SetThreadExecutionState"]
         macos: Link { c_sources: ["mac.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit", "QuartzCore"], libs: ["lsl"], lib_dirs: ["lib"], ld_flags: ["-Wl,-rpath,@executable_path"] }
         linux: Link { libs: ["lsl"], lib_dirs: ["lib"] }
         windows: Link { libs: ["lsl"], lib_dirs: ["lib"] }

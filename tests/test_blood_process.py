@@ -26,8 +26,11 @@ def manifest(v2_pb2):
 def stop(proc) -> float:
     """Ask the program to end and return how long that took."""
     t = time.monotonic()
-    # On Windows SIGTERM ends a program at once, without telling it.
-    proc.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGTERM)
+    if sys.platform == "win32":
+        # A program without a console gets no signals. This closes its window.
+        subprocess.run(["taskkill", "/PID", str(proc.pid)], check=True)
+    else:
+        proc.send_signal(signal.SIGTERM)
     proc.wait(timeout=5)
     return time.monotonic() - t
 

@@ -5,6 +5,14 @@ extern service Mac {
     @target(os: "macos") fn setup(host: u64) -> u32 = "vhi_mac_setup"
 }
 
+extern service Win {
+    @target(os: "windows") fn awake(flags: u32) -> u32 = "SetThreadExecutionState"
+}
+
+/// Keeps the screen on for as long as this thread lives: until told otherwise, the screen and the
+/// computer are needed. 0 if Windows refuses.
+fn stay_awake() -> u32 needs { Win } { Win.awake(0x8000_0003) }
+
 /// A file beside the program, or in the Mac app's Resources.
 fn beside(name: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.NotFound } {
     let os = std.path.host_flavor()
@@ -57,10 +65,11 @@ fn choice() -> Option<str> needs { std.sys.Env } {
 }
 
 /// Runs the window until it is closed, a signal comes or the clock stops. Returns the exit code.
-pub fn show(m: Model, board: std.sync.Mutex<Board>, watcher: std.sys.SignalWatcher) -> u8 needs { ui.WindowHost, Mac, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Signals } {
+pub fn show(m: Model, board: std.sync.Mutex<Board>, watcher: std.sys.SignalWatcher) -> u8 needs { ui.WindowHost, Mac, Win, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Signals } {
     // No window for a program that ends at once because its port is taken.
     if !served(board) { return 0 }
     let s = Screen.open(1280.0, 720.0, ui.SurfaceMode.Standard { min_w_pt: 640.0, min_h_pt: 360.0 }) catch { _ => return 2 }
+    if std.os.target() is .Windows { let _ = stay_awake() }
     if !s.window.is_open() { std.sys.Stdio.eprintln("The window can't be opened. Is there a screen?"); return 2 }
     let kept = choice()
     if kept is .Some(dir) { s.picture.dark = (try { std.sys.Fs.read("$dir/dark")? }) is .Ok(_) }
