@@ -43,14 +43,15 @@ fn set_env(name: std.ffi.CStr, value: std.ffi.CStr) -> bool needs { CEnv } {
 ///
 /// By itself liblsl sends every search out over every network interface. On Macs with a VPN that
 /// has crashed the whole computer. `KnownPeers` is needed on this computer too: without it,
-/// liblsl finds only one of its streams.
+/// liblsl finds only one of its streams. `Interfaces` too: liblsl lists the network adapters once,
+/// and when one of them is gone later, every search fails, also on this computer.
 pub fn settings(peer: str) -> str fails { std.Malformed } {
     if peer.len() == 0 { fail std.Malformed { at: 0 } }
     for i in 0..peer.len() {
         let b = peer.byte(i)
         if !(std.text.is_ascii_alnum(b) || b == '.' || b == '-') { fail std.Malformed { at: i } }
     }
-    "[ports]\nIPv6 = disable\n\n[multicast]\nResolveScope = machine\n\n[lab]\nKnownPeers = {$peer}\n"
+    "[ports]\nIPv6 = disable\n\n[multicast]\nResolveScope = machine\nInterfaces = {127.0.0.1}\n\n[lab]\nKnownPeers = {$peer}\n"
 }
 
 /// Has to run before anything else uses liblsl, which reads its settings once. Returns the file
@@ -78,12 +79,17 @@ pub fn next_wait(last_s: f32, found: bool) -> f32 {
 /// What the clock and the search share. Each inlet is 0 while its stream is wanted, then the
 /// inlet's address, which only the clock uses, and with its lowest bit set when the clock is done
 /// with it. The search closes it then and sets 0.
-pub struct Slots { inlets: Vec<std.sync.Atomic<u64>>, stop: std.sync.Atomic<bool> }
+pub struct Slots {
+    inlets: Vec<std.sync.Atomic<u64>>
+    /// A gRPC client is connected, so streams are likely to appear.
+    client: std.sync.Atomic<bool>
+    stop: std.sync.Atomic<bool>
+}
 
 pub fn Slots.new() -> Slots {
     let inlets: Vec<std.sync.Atomic<u64>> = []
     for _ in 0..18u64 { inlets.push(std.sync.Atomic.new<u64>(0)) }
-    Slots { inlets: move inlets, stop: std.sync.Atomic.new<bool>(false) }
+    Slots { inlets: move inlets, client: std.sync.Atomic.new<bool>(false), stop: std.sync.Atomic.new<bool>(false) }
 }
 
 fn address(slot: u64) -> str {
@@ -91,6 +97,8 @@ fn address(slot: u64) -> str {
 }
 
 fn ending(slots: Slots) -> bool { std.sync.Atomic.load(slots.stop, .Acquire) }
+
+fn client(slots: Slots) -> bool { std.sync.Atomic.load(slots.client, .Acquire) }
 
 /// Opens the stream that `info` describes. 0 if it doesn't answer.
 fn open_inlet(info: u64) -> u64 needs { Lsl } {
@@ -127,7 +135,8 @@ fn search(slots: Slots) -> bool needs { Lsl } {
 }
 
 /// Opens every wanted stream that appears, until `slots.stop` is set, and closes them all then. So
-/// `stop` has to be set after the clock has ended.
+/// `stop` has to be set after the clock has ended. While a client is connected, no wait is longer
+/// than the shortest.
 pub fn searcher(slots: Slots) needs { Lsl, std.sys.Clock } {
     let wait_s = SHORTEST_WAIT_S
     while !ending(slots) {
@@ -144,9 +153,13 @@ pub fn searcher(slots: Slots) needs { Lsl, std.sys.Clock } {
         }
         let opened = wanted && search(slots)
         wait_s = if opened || lost || !wanted { SHORTEST_WAIT_S } else { wait_s }
-        let until = std.sys.Clock.now() + (wait_s * 1.0e9).to_u64()
-        while !ending(slots) && std.sys.Clock.now() < until { std.sys.Clock.sleep(std.time.millis(200)) }
-        wait_s = next_wait(wait_s, opened || lost || !wanted)
+        let from = std.sys.Clock.now()
+        loop {
+            let most_s = if client(slots) { SHORTEST_WAIT_S } else { wait_s }
+            if ending(slots) || std.sys.Clock.now() - from >= (most_s * 1.0e9).to_u64() { break }
+            std.sys.Clock.sleep(std.time.millis(200))
+        }
+        wait_s = next_wait(wait_s, opened || lost || !wanted || client(slots))
     }
     for i in 0..18u64 {
         let inlet = std.sync.Atomic.load(slots.inlets[i], .Acquire)

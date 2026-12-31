@@ -122,6 +122,31 @@ def test_a_pause_sends_no_burst(launch):
     inlet.close_stream()
 
 
+def test_a_client_that_connects_late_is_not_kept_waiting(launch, v2_pb2):
+    """Alone, VHI waits up to 30 s between two searches. With a client it goes on every 5 s."""
+    pb2, pb2_grpc = v2_pb2
+    launch()
+    found = [s for s in pylsl.resolve_streams(wait_time=3.0) if s.name() == "VHI_Predict"]
+    inlet = pylsl.StreamInlet(found[0])
+    inlet.pull_sample(timeout=5.0)
+    # It searches 0, 6, 17 and 38 s after its start. This is just after the third.
+    time.sleep(17.0)
+    info = pylsl.StreamInfo("vhi.prediction.index", "Control", 1, 32, "float32", "late")
+    with grpc.insecure_channel("127.0.0.1:50051") as channel:
+        pb2_grpc.RemoteControlStub(channel).GetControlManifest(
+            pb2.GetControlManifestRequest(), timeout=5
+        )
+        out = pylsl.StreamOutlet(info)
+        end = time.monotonic() + 9.0
+        reached = False
+        while not reached and time.monotonic() < end:
+            out.push_sample([1.0])
+            time.sleep(1 / 32)
+            reached = any(s[2] > 0.9 for s in inlet.pull_chunk(timeout=0.0)[0])
+    assert reached
+    inlet.close_stream()
+
+
 def refused(*args, binary=VHI_BIN):
     """Run the program with something wrong and return what it says."""
     r = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=10)
