@@ -102,6 +102,7 @@ def start_vhi(*args: str, binary: pathlib.Path = VHI_BIN, env: dict | None = Non
 
 def window_of(proc, do: str) -> None:
     """On the Mac: "hidden", "minimised", "open" or "closed" for the program's window."""
+    assert proc.poll() is None, f"VHI has ended with code {proc.returncode}: was it closed during the test?"
     act = {
         "hidden": "set visible to false",
         "minimised": 'set value of attribute "AXMinimized" of window 1 to true',
