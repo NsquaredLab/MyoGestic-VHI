@@ -94,7 +94,7 @@ def test_this_is_the_blood_build(v2):
     stub, pb2 = v2
     m = stub.GetControlManifest(pb2.GetControlManifestRequest(), timeout=5)
     assert (m.target_name, m.vocabulary_version, m.target_version) == (
-        "Virtual Hand Interface", "2", "3.0.0",
+        "Virtual Hand Interface", "2", "3.1.0",
     )
     assert len(m.capabilities) == 19
 

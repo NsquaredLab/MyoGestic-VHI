@@ -55,7 +55,7 @@ pub fn Settings.read(text: str) -> Settings {
 /// Seconds one step may cover, so that a hand never leaps after a pause.
 const STEP: f32 = 0.1
 
-/// The left hand on the screen: it shows movements to copy.
+/// The hand on the left of the screen: it shows movements to copy.
 pub struct ControlHand {
     /// MyoGestic records, so the keys are off.
     session: bool
@@ -223,7 +223,7 @@ pub fn ControlHand.state(c: ControlHand) -> str {
     }
 }
 
-/// The right hand on the screen: it shows what a model predicts.
+/// The hand on the right of the screen: it shows what a model predicts.
 pub struct Follower {
     /// Moves towards a new value instead of jumping there.
     blend: bool = false

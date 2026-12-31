@@ -50,7 +50,8 @@ MyoGestic keeps its own copy and generates its Python code from that.
 
 ## The hand
 
-Both hands on the screen are the same left hand, from `models/WVRLeftHand_1106_ASCII.fbx`. It has 26 bones named
+Both hands on the screen are the same left hand, from `models/WVRLeftHand_1106_ASCII.fbx`. For right hands VHI mirrors
+the finished picture, so no angle or streamed value depends on the side. The model has 26 bones named
 `WaveBone_1` and so on. VHI moves the wrist, three joints per finger, and the thumb's metacarpal:
 
 ```text

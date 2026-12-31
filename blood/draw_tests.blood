@@ -41,6 +41,27 @@ test "an empty window draws nothing and recovers" {
     }
 }
 
+@tag("files")
+test "right hands are the left ones in a mirror" {
+    provide { std.sys.Host } {
+        let (m, left, right) = (model()?, Picture.new(), Picture.new())
+        let s = resting(1000.0, 720.0)
+        s.predicted = standard([0.7, 0.3, 0.65, 0.0, 0.0, 0.0, 0.3, 0.2, 0.1])
+        assert left.update(m, s.clone()) && right.update(m, s.clone())
+        s.right = true
+        // The hands turn at once, not when they move next.
+        assert right.update(m, s)
+        assert left.front == right.front && left.order == right.order
+        for i in 0..left.corners.len() {
+            let (l, r) = (left.corners[i], right.corners[i])
+            // Each hand stays in its half. The hands are 16:9, so a half is 500 wide here.
+            let middle = if i < left.corners.len() / 2 { 250.0f32 } else { 750.0f32 }
+            assert std.f32.abs(l.x + r.x - 2.0 * middle) < 0.01
+            assert l.y == r.y && l.z == r.z && l.light == r.light
+        }
+    }
+}
+
 /// How high the control hand is, after checking that both hands are inside the window.
 fn control_height(m: Model, mut p: Picture, w: f32, h: f32) -> f32 {
     let _ = p.update(m, resting(w, h))
@@ -314,6 +335,24 @@ test "MyoGestic's recording closes the settings" {
     }
 }
 
+@tag("files")
+test "H changes the side of the hands, but not while MyoGestic records" {
+    provide { std.sys.Host } {
+        let (m, p) = (model()?, Picture.new())
+        let s = resting(1280.0, 720.0)
+        let w = opened(mut p, s.clone())
+        press(mut p, mut w, .Char { ch: 104 })
+        assert p.right
+        press(mut p, mut w, .Char { ch: 104 })
+        assert !p.right
+        s.session = true
+        let _ = p.update(m, s)
+        look(p, mut w)
+        press(mut p, mut w, .Char { ch: 104 })
+        assert !p.right
+    }
+}
+
 test "the window says that the prediction is smoothed" {
     let s = resting(1280.0, 720.0)
     assert signal(s) == "Live"
@@ -335,5 +374,18 @@ test "the settings are there again at the next start" {
         std.sys.Fs.write("$folder/vhi/settings.json", [255u8, 0u8])?
         assert last_settings(kept) == Settings {}
         assert last_settings(.None) == Settings {}
+    }
+}
+
+@tag("files")
+test "side and background are there again at the next start" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("vhi")?.keep()
+        let kept = Option.Some("$folder/vhi")
+        assert !chosen(kept, "right") && !chosen(.None, "right")
+        keep(kept, "right", true)
+        assert chosen(kept, "right") && !chosen(kept, "dark")
+        keep(kept, "right", false)
+        assert !chosen(kept, "right")
     }
 }
