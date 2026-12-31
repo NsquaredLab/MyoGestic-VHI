@@ -263,13 +263,12 @@ pub fn Picture.place(p: Picture, mut w: ui.Window) {
     }
 }
 
-/// "TwoFingerPinch" as "Two Finger Pinch".
+/// "TwoFingerPinch" as "Two finger pinch".
 pub fn spaced(name: str) -> str {
     let out = ""
     for i in 0..name.len() {
         let c = name.byte(i)
-        if i > 0 && c >= 'A' && c <= 'Z' { out.push(" ") }
-        out.push(name[i..i + 1])
+        if i > 0 && c >= 'A' && c <= 'Z' { out.push(" "); out.push(name[i..i + 1].lower()) } else { out.push(name[i..i + 1]) }
     }
     out
 }
@@ -332,7 +331,7 @@ fn copy(mut v: ui.View<Msg>, s: Shown, t: Theme, k: f32, size: f32) {
     v.col("copy", ui.Box { gap: 6.0 * k }) { mut v =>
         v.text("what", "Copy this hand", small)
         v.row("now", ui.Box { justify: .SpaceBetween, align: .Baseline }) { mut v =>
-            v.text("name", if s.streamed { "Streamed Pose" } else { spaced(s.movement) }, name)
+            v.text("name", if s.streamed { "Streamed pose" } else { spaced(s.movement) }, name)
             v.text("word", if s.streamed { "Live" } else { word(s.state) }, now)
         }
         // Each part of the bar is as long as its phase lasts. A phase without time has none.
@@ -430,7 +429,6 @@ fn slider(mut v: ui.View<Msg>, name: str, what: Setting, s: Settings, digits: u6
 
 fn switch(mut v: ui.View<Msg>, s: Settings, t: Theme, k: f32) {
     let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
-    let word = bold(mut v, 19.0 * k, t.ink)
     v.col("Smoothing", ui.Box { w: .Fixed { pt: 160.0 * k } }) { mut v =>
         caption(mut v, "Smoothing", "", t.ink, t, k)
         v.stack("rail", ui.Box { h: .Fixed { pt: 32.0 * k } }) { mut v =>
@@ -439,12 +437,11 @@ fn switch(mut v: ui.View<Msg>, s: Settings, t: Theme, k: f32) {
             v.button_box("set", "", .Fill, .Fill, clear, Msg.Turn { what: .Smoothing, to: if s.smoothing { 0.0 } else { 1.0 } })
             v.describe_label("Smoothing")
             v.describe_switch(s.smoothing)
-            v.row("look", ui.Box { h: .Fill, gap: 10.0 * k, align: .Center }) { mut v =>
+            v.row("look", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 v.decorative()
                 v.row("back", ui.Box { w: .Fixed { pt: 48.0 * k }, h: .Fixed { pt: 28.0 * k }, align: .Center, pad: ui.Insets { left: if s.smoothing { 24.0 * k } else { 4.0 * k }, top: 0.0, right: 0.0, bottom: 0.0 }, style: back }) { mut v =>
                     v.col("knob", ui.Box { w: .Fixed { pt: 20.0 * k }, h: .Fixed { pt: 20.0 * k }, style: knob }) { mut _v => {} }
                 }
-                v.text("word", if s.smoothing { "On" } else { "Off" }, word)
             }
         }
     }
@@ -475,6 +472,6 @@ fn panel(mut v: ui.View<Msg>, s: Shown, t: Theme, k: f32) {
                 v.row("close", ui.Box.hug()) { mut v => v.on_click(Msg.Open); key(mut v, "S", "Close", Theme { track: t.cap, soft: t.ink, ..t }, k) }
             }
         }
-        v.text("note", if now.smoothing { "Calmer, but later. VHI_Predict carries the smoothed values." } else { "The grey hand jumps to every new value." }, note)
+        if now.smoothing { v.text("note", "VHI_Predict carries the smoothed values.", note) }
     }
 }

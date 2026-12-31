@@ -1,7 +1,7 @@
 namespace vhi
 
 test "names are spaced" {
-    assert spaced("TwoFingerPinch") == "Two Finger Pinch"
+    assert spaced("TwoFingerPinch") == "Two finger pinch"
     assert spaced("Rest") == "Rest"
 }
 
