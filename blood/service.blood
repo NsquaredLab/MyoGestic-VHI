@@ -63,8 +63,28 @@ pub struct Hands {
     asked: u64
 }
 
-pub fn Hands.new() -> Hands {
-    Hands { control: ControlHand.new(), predicted: Follower {}, sweep: .None, asked: 0 }
+pub fn Hands.new(kept: Settings) -> Hands {
+    let h = Hands { control: ControlHand.new(), predicted: Follower {}, sweep: .None, asked: 0 }
+    for w in SETTINGS { h.turn(w, kept.of(w), true) }
+    h
+}
+
+/// As they are now, whoever set them.
+pub fn Hands.settings(h: Hands) -> Settings {
+    let c = h.control
+    Settings { speed: c.hz, hold: c.hold_s, rest: c.rest_s, smoothing: h.predicted.blend, delay: 1.0 / h.predicted.speed }
+}
+
+/// A change in the settings panel. `alone` is as for `ControlHand.press`.
+pub fn Hands.turn(mut h: Hands, w: Setting, to: f32, alone: bool) {
+    if alone { h.control.session = false }
+    if h.control.session { return }
+    let s = h.settings().with(w, to)
+    match w {
+        .Speed | .Hold | .Rest => h.control.pace(s.speed, s.hold, s.rest),
+        .Smoothing => h.predicted.blend = s.smoothing,
+        .Delay => h.predicted.speed = 1.0 / s.delay,
+    }
 }
 
 /// What the window shows. `live`: predictions arrive. `client`: a gRPC client is connected.
@@ -73,7 +93,7 @@ pub fn Hands.shown(h: Hands, live: bool, client: bool) -> Shown {
     Shown {
         control: c.pose(), predicted: h.predicted.pose(), movement: MOVEMENTS[c.pick].name.clone(), state: c.state()
         spans: c.spans(), done: if c.live { [0.0; 4] } else { c.done() }
-        live: live || h.sweep is .Some(_), streamed: c.live, session: c.session && client, w: 0.0, h: 0.0
+        live: live || h.sweep is .Some(_), streamed: c.live, session: c.session && client, settings: h.settings(), w: 0.0, h: 0.0
     }
 }
 
@@ -169,8 +189,8 @@ fn Hands.start_sweep(mut h: Hands, mut r: Remote, move c: Call, q: myogestic.rem
     h.sweep = .Some(Sweep { call: move c, channel, both: q.both_directions, gap, due: now + gap, step: 0, hi: [0.0; 16], lo: [0.0; 16], moved: [false; 16] })
 }
 
-/// Takes the running sweep one step further if that is due. A sweep nobody waits for any more ends,
-/// and the hand goes to rest.
+/// Takes the running sweep one step further if that is due. It measures the joints, so it doesn't wait
+/// for the smoothing. A sweep nobody waits for any more ends, and the hand goes to rest.
 pub fn Hands.sweep_turn(mut h: Hands, mut r: Remote, now: u64) {
     let .Some(s) = std.mem.replace(mut h.sweep, .None) else { return }
     if r.over(s.call, now) { h.predicted.rest(); return }
@@ -178,8 +198,8 @@ pub fn Hands.sweep_turn(mut h: Hands, mut r: Remote, now: u64) {
         // From when it was due, or a short sweep takes longer than asked. After a pause, from now.
         s.due = if now < s.due + s.gap { s.due } else { now } + s.gap
         match s.step {
-            0 => h.predicted.set(s.channel, 1.0),
-            2 if s.both => h.predicted.set(s.channel, -1.0),
+            0 => h.predicted.jump(s.channel, 1.0),
+            2 if s.both => h.predicted.jump(s.channel, -1.0),
             1 | 3 => {
                 let deg = h.predicted.pose().deg
                 let d = DOFS[s.channel]

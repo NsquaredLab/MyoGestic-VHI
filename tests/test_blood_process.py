@@ -43,6 +43,39 @@ def test_it_ends_cleanly_and_starts_again(launch, v2_pb2):
         assert proc.returncode == 0, proc.log.read_text()[-2000:]
 
 
+def test_the_settings_of_the_last_time_count_until_a_client_sets_others(launch, v2_pb2, tmp_path):
+    pb2, pb2_grpc = v2_pb2
+    (tmp_path / "vhi").mkdir()
+    kept = tmp_path / "vhi" / "settings.json"
+    text = '{"speed":0.5,"hold":1.0,"rest":1.0,"smoothing":true,"delay":1.0}'
+    kept.write_text(text)
+    env = os.environ | {"XDG_CONFIG_HOME": str(tmp_path), "APPDATA": str(tmp_path)}
+
+    def halfway(early) -> int:
+        """How many samples of a jump to 1 are on the way there."""
+        proc = launch(env=env)
+        with grpc.insecure_channel("127.0.0.1:50051") as channel:
+            stub = pb2_grpc.RemoteControlStub(channel)
+            if early:
+                # As soon as the program answers, before the window is there.
+                stub.SetPresentation(pb2.SetPresentationRequest(blend=False), timeout=5)
+            found = [s for s in pylsl.resolve_streams(wait_time=3.0) if s.name() == "VHI_Predict"]
+            inlet = pylsl.StreamInlet(found[0])
+            inlet.pull_sample(timeout=5.0)
+            stub.SetControl(pb2.SetControlRequest(continuous={"vhi.prediction.index": 1.0}), timeout=5)
+            time.sleep(1.0)
+            seen = [s[2] for s in inlet.pull_chunk(timeout=0.0)[0]]
+            inlet.close_stream()
+        stop(proc)
+        assert max(seen) > 0.5
+        return sum(0.01 < v < 0.99 for v in seen)
+
+    assert halfway(early=False) > 30
+    assert halfway(early=True) == 0
+    # What a client sets is not kept.
+    assert kept.read_text() == text
+
+
 def test_by_itself_it_searches_only_this_computer(launch, tmp_path):
     """Without this a search goes out over every network interface, which has crashed Macs."""
     # Safe also if VHI's own setting fails: this copy keeps the search on this computer too.

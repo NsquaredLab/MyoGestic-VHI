@@ -34,6 +34,8 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 # way to see VHI's outlets, and the VHI launched below must not pick up a Connection
 # setting saved on this machine.
 os.environ["LSLAPICFG"] = os.environ["VHI_LSLAPICFG"] = str(REPO / "tests" / "lsl_api.cfg")
+# The settings that someone chose in the window are kept in one of these, and stay out of the tests.
+os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = tempfile.mkdtemp(prefix="vhi-config-")
 PROTO = REPO / "proto" / "remote_control.proto"
 GRPC_PORT = 50051
 STARTUP_TIMEOUT_S = 15.0

@@ -22,6 +22,8 @@ pub fn main() -> u8 {
         // `Quit` is Ctrl-Break on Windows.
         let watcher = std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int, std.sys.Signal.Quit]) catch { _ => return 2 }
         defer { std.sys.Signals.close(move watcher) ?? () }
+        let kept = choice()
+        let mine = last_settings(kept)
         let board = std.sync.Mutex.new(Board.new())
         let slots = Slots.new()
         let code = 0u8
@@ -29,11 +31,11 @@ pub fn main() -> u8 {
             // A copy that ends at once must not search beside the first one.
             let search = fork { if served(board) { searcher(slots) } }
             let task = fork {
-                let c = clock(board, slots)
+                let c = clock(board, slots, mine)
                 board.with { mut b => { b.stop = true } }
                 c
             }
-            let window = show(model, board, watcher)
+            let window = show(model, board, watcher, kept, mine)
             board.with { mut b => { b.stop = true } }
             let turns = std.tasks.Task.join_ok(move task)
             code = if turns != 0 { turns } else { window }

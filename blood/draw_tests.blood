@@ -128,3 +128,212 @@ test "one triangle stands for the hands until they are placed" {
         }
     }
 }
+
+/// Draws the window without a screen.
+fn look(p: Picture, mut w: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(p, mut shell, ui.OutlineText {}, draw)
+}
+
+/// A window that shows `s` with its settings open.
+fn opened(mut p: Picture, s: Shown) -> ui.Scene<Msg> {
+    let w = ui.Scene.open<Msg>(64, s.w, s.h)
+    w.prefer(.Instant)
+    p.open = true
+    p.last = .Some(s.clone())
+    look(p, mut w)
+    w
+}
+
+fn at(w: ui.Scene<Msg>, id: ui.Id) -> Option<ui.Rect> {
+    let .Some(row) = w.slab.shown.find(id) else { return .None }
+    .Some(w.slab.shown.presented[row])
+}
+
+fn dial(side: str, name: str) -> ui.Id {
+    let half = ui.key("window").child("settings").child(side)
+    (if side == "copy" { half } else { half.child("line") }).child("dials").child(name).child("rail").child("set")
+}
+
+/// Presses the mouse at `from` of the slider's way, drags it to `to` and lets go.
+fn drag(mut p: Picture, mut w: ui.Scene<Msg>, id: ui.Id, from: f32, to: f32) -> bool {
+    let .Some(r) = at(w, id) else { return false }
+    let y = r.y + r.h * 0.5
+    let (a, b) = (r.x + 10.0 + (r.w - 20.0) * from, r.x + 10.0 + (r.w - 20.0) * to)
+    w.input_with(mut p, ui.Input.Down { x: a, y }, draw, on)
+    w.input_with(mut p, ui.Input.Move { x: b, y }, draw, on)
+    w.input_with(mut p, ui.Input.Up { x: b, y }, draw, on)
+    look(p, mut w)
+    true
+}
+
+fn press(mut p: Picture, mut w: ui.Scene<Msg>, key: ui.KeyIn) {
+    w.input_with(mut p, ui.Input.Key { key }, draw, on)
+    look(p, mut w)
+}
+
+/// What the window asked for last.
+fn asked(p: Picture) -> Settings {
+    let s = Settings {}
+    for (what, to) in p.turned { s = s.with(what, to) }
+    s
+}
+
+@tag("files")
+test "S opens the settings and closes them again" {
+    let p = Picture.new()
+    let w = opened(mut p, resting(1280.0, 720.0))
+    assert at(w, dial("copy", "Hold")) is .Some(_)
+    press(mut p, mut w, .Char { ch: 115 })
+    assert !p.open && at(w, dial("copy", "Hold")) is .None
+    press(mut p, mut w, .Char { ch: 115 })
+    assert p.open && at(w, dial("copy", "Hold")) is .Some(_)
+}
+
+@tag("files")
+test "each slider changes its own setting" {
+    for (side, name, what, middle) in [("copy", "Speed", Setting.Speed, 1.05f32), ("copy", "Hold", Setting.Hold, 5.1f32), ("copy", "Rest", Setting.Rest, 5.1f32), ("prediction", "Delay", Setting.Delay, 0.55f32)] {
+        let p = Picture.new()
+        let s = resting(1280.0, 720.0)
+        s.settings.smoothing = true
+        let w = opened(mut p, s)
+        assert drag(mut p, mut w, dial(side, name), 0.0, 0.51)
+        for (changed, _) in p.turned { assert changed == what }
+        assert std.f32.abs(asked(p).of(what) - middle) < 0.03
+        // Past the end is the end.
+        assert drag(mut p, mut w, dial(side, name), 0.5, 3.0)
+        assert asked(p).of(what) == what.range().max
+    }
+}
+
+@tag("files")
+test "arrow keys move the slider that was used last by one step, and Down still starts the hand" {
+    let p = Picture.new()
+    let w = opened(mut p, resting(1280.0, 720.0))
+    press(mut p, mut w, .Right)
+    assert p.pressed == [Key.Right] && p.turned.len() == 0
+    assert drag(mut p, mut w, dial("copy", "Hold"), 0.1, 0.1)
+    p.turned.clear()
+    p.pressed.clear()
+    press(mut p, mut w, .Right)
+    assert p.pressed.len() == 0 && std.f32.abs(asked(p).hold - 1.1) < 0.001
+    press(mut p, mut w, .Left)
+    assert std.f32.abs(asked(p).hold - 0.9) < 0.001
+    press(mut p, mut w, .Down)
+    press(mut p, mut w, .Up)
+    press(mut p, mut w, .Space)
+    assert p.pressed == [Key.Down, .Up, .Space]
+    // Closed, all of them belong to the hand again.
+    press(mut p, mut w, .Char { ch: 115 })
+    p.pressed.clear()
+    press(mut p, mut w, .Right)
+    press(mut p, mut w, .Down)
+    assert p.pressed == [Key.Right, .Down]
+}
+
+@tag("files")
+test "the switch turns smoothing on and off, and the delay waits for it" {
+    let p = Picture.new()
+    let s = resting(1280.0, 720.0)
+    let w = opened(mut p, s.clone())
+    assert at(w, dial("prediction", "Delay")) is .None
+    assert drag(mut p, mut w, dial("prediction", "Smoothing"), 0.1, 0.1)
+    assert p.turned.len() == 1 && asked(p).smoothing
+    s.settings.smoothing = true
+    p.turned.clear()
+    w = opened(mut p, s)
+    assert at(w, dial("prediction", "Delay")) is .Some(_)
+    assert drag(mut p, mut w, dial("prediction", "Smoothing"), 0.1, 0.1)
+    assert p.turned.len() == 1 && !asked(p).smoothing
+}
+
+@tag("files")
+test "Reset is there once something is changed, and brings all five back" {
+    let p = Picture.new()
+    let s = resting(1280.0, 720.0)
+    let reset = ui.key("window").child("settings").child("prediction").child("line").child("ends").child("reset")
+    let w = opened(mut p, s.clone())
+    assert at(w, reset) is .None
+    s.settings = Settings { speed: 1.0, hold: 2.0, rest: 3.0, smoothing: true, delay: 0.5 }
+    w = opened(mut p, s.clone())
+    assert drag(mut p, mut w, reset, 0.5, 0.5)
+    for (what, to) in p.turned { s.settings = s.settings.with(what, to) }
+    assert s.settings == Settings {}
+}
+
+@tag("files")
+test "the mouse opens and closes the settings too" {
+    let p = Picture.new()
+    let w = opened(mut p, resting(1280.0, 720.0))
+    assert drag(mut p, mut w, ui.key("window").child("settings").child("prediction").child("line").child("ends").child("close"), 0.5, 0.5)
+    assert !p.open
+    assert drag(mut p, mut w, ui.key("window").child("foot").child("keys").child("open"), 0.5, 0.5)
+    assert p.open
+}
+
+@tag("files")
+test "values from MyoGestic beyond a slider's range are shown and don't break it" {
+    let p = Picture.new()
+    let s = resting(1280.0, 720.0)
+    s.settings = Settings { speed: 1.0e30, hold: 500.0, rest: 0.0, smoothing: true, delay: 1.0e30 }
+    let w = opened(mut p, s)
+    assert drag(mut p, mut w, dial("copy", "Speed"), 1.0, 0.0)
+    assert asked(p).speed == 0.05
+}
+
+@tag("files")
+test "the settings fit into every window" {
+    for (w, h) in [(1280.0f32, 720.0f32), (640.0f32, 360.0f32), (1600.0f32, 720.0f32), (900.0f32, 1000.0f32), (2560.0f32, 1440.0f32)] {
+        let p = Picture.new()
+        let s = resting(w, h)
+        s.settings = Settings { speed: 0.05, hold: 10.0, rest: 10.0, smoothing: true, delay: 1.0 }
+        let scene = opened(mut p, s)
+        let assert .Some(band) = at(scene, ui.key("window").child("settings"))
+        assert std.f32.abs(band.x) < 0.01 && std.f32.abs(band.w - w) < 0.01 && std.f32.abs(band.y + band.h - h) < 0.01
+        let ends = ui.key("window").child("settings").child("prediction").child("line").child("ends")
+        let assert .Some(delay) = at(scene, dial("prediction", "Delay"))
+        let assert .Some(reset) = at(scene, ends.child("reset"))
+        let assert .Some(close) = at(scene, ends.child("close"))
+        assert delay.x + delay.w < reset.x && reset.x + reset.w < close.x && close.x + close.w < w
+    }
+}
+
+@tag("files")
+test "MyoGestic's recording closes the settings" {
+    provide { std.sys.Host } {
+        let (m, p) = (model()?, Picture.new())
+        let s = resting(1280.0, 720.0)
+        let w = opened(mut p, s.clone())
+        s.session = true
+        let _ = p.update(m, s.clone())
+        assert !p.open
+        // S does nothing now.
+        press(mut p, mut w, .Char { ch: 115 })
+        let _ = p.update(m, s)
+        assert !p.open
+    }
+}
+
+test "the window says that the prediction is smoothed" {
+    let s = resting(1280.0, 720.0)
+    assert signal(s) == "Live"
+    s.settings.smoothing = true
+    assert signal(s) == "Live, smoothed"
+    s.live = false
+    assert signal(s) == "No signal yet"
+}
+
+@tag("files")
+test "the settings are there again at the next start" {
+    provide { std.sys.Host } {
+        let folder = std.r#test.TempDir.with_prefix("vhi")?.keep()
+        let kept = Option.Some("$folder/vhi")
+        assert last_settings(kept) == Settings {}
+        let s = Settings {}.with(.Speed, 1.5).with(.Hold, 0.0).with(.Rest, 2.3).with(.Smoothing, 1.0).with(.Delay, 0.45)
+        save(kept, s)
+        assert last_settings(kept) == s
+        std.sys.Fs.write("$folder/vhi/settings.json", [255u8, 0u8])?
+        assert last_settings(kept) == Settings {}
+        assert last_settings(.None) == Settings {}
+    }
+}

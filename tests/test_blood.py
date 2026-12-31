@@ -284,6 +284,17 @@ def test_a_sweep_takes_the_time_it_was_given(v2, both):
     assert 2.9 < time.monotonic() - t < 3.5
 
 
+def test_a_sweep_measures_the_whole_turn_also_with_smoothing(v2):
+    stub, pb2 = v2
+    stub.SetPresentation(pb2.SetPresentationRequest(blend=True, blend_speed=1.0), timeout=5)
+    try:
+        reply = sweep(v2, "vhi.prediction.index", 0.5, both=True).result()
+    finally:
+        stub.SetPresentation(pb2.SetPresentationRequest(blend=False, blend_speed=5.0), timeout=5)
+    assert [round(o.degrees_at_hi) for o in reply.observed] == [85, 75, 60]
+    assert [round(o.degrees_at_lo) for o in reply.observed] == [-85, -75, -60]
+
+
 def test_a_short_sweep_is_not_stretched(v2):
     """Its five waits are 40 ms each, which is not a whole number of turns."""
     took = []

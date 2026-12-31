@@ -26,7 +26,13 @@ pub fn load_model() -> Model needs { std.sys.Fs, std.sys.Process, std.sys.Stdio 
 }
 
 fn on(mut p: Picture, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    match m { .Press { key } => p.pressed.push(key), .Background => { p.dark = !p.dark } }
+    match m {
+        .Press { key } => p.pressed.push(key),
+        .Background => { p.dark = !p.dark },
+        .Open => { p.open = !p.open },
+        .Turn { what, to } => p.turned.push((what, to)),
+        .Reset => for w in SETTINGS { p.turned.push((w, Settings {}.of(w))) },
+    }
     c
 }
 
@@ -58,29 +64,35 @@ pub fn Screen.show(mut s: Screen) -> bool needs { ui.WindowHost } {
     waits
 }
 
-/// Where the choice of background is kept.
-fn choice() -> Option<str> needs { std.sys.Env } {
+/// Where the background and the settings are kept.
+pub fn choice() -> Option<str> needs { std.sys.Env } {
     let .Some(dir) = std.sys.config_dir() else { return .None }
     .Some("$dir/vhi")
 }
 
 /// Runs the window until it is closed, a signal comes or the clock stops. Returns the exit code.
-pub fn show(m: Model, board: std.sync.Mutex<Board>, watcher: std.sys.SignalWatcher) -> u8 needs { ui.WindowHost, Mac, Win, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Signals } {
+pub fn show(m: Model, board: std.sync.Mutex<Board>, watcher: std.sys.SignalWatcher, kept: Option<str>, move mine: Settings) -> u8 needs { ui.WindowHost, Mac, Win, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Signals } {
     // No window for a program that ends at once because its port is taken.
     if !served(board) { return 0 }
     let s = Screen.open(1280.0, 720.0, ui.SurfaceMode.Standard { min_w_pt: 640.0, min_h_pt: 360.0 }) catch { _ => return 2 }
     if std.os.target() is .Windows { let _ = stay_awake() }
     if !s.window.is_open() { std.sys.Stdio.eprintln("The window can't be opened. Is there a screen?"); return 2 }
-    let kept = choice()
     if kept is .Some(dir) { s.picture.dark = (try { std.sys.Fs.read("$dir/dark")? }) is .Ok(_) }
     let dark = s.picture.dark
+    // Only what somebody chose here is saved, not what MyoGestic set.
+    let (saved, due) = (mine, 0u64)
     let ready = false
     while s.poll(16) {
         let signal = std.sys.Signals.wait(watcher, .Some(0)) catch { _ => .None }
         if signal is .Some(_) { break }
         let keys = std.mem.replace(mut s.picture.pressed, [])
-        let (stop, what) = board.with { mut b => { for k in keys { b.keys.push(k) }; (b.stop, b.shown.clone()) } }
+        let turned = std.mem.replace(mut s.picture.turned, [])
+        let now = std.sys.Clock.now()
+        for (w, to) in turned { mine = mine.with(w, to); due = now + 500_000_000 }
+        let (stop, what) = board.with { mut b => { for k in keys { b.keys.push(k) }; for t in turned { b.turned.push(t) }; (b.stop, b.shown.clone()) } }
         if stop { break }
+        // Once the slider rests, not at every step of it.
+        if mine != saved && now >= due { save(kept, mine); saved = mine }
         if s.picture.dark != dark {
             dark = s.picture.dark
             if kept is .Some(dir) { keep(dir, dark) ?? () }
@@ -93,8 +105,21 @@ pub fn show(m: Model, board: std.sync.Mutex<Board>, watcher: std.sys.SignalWatch
         let _ = s.show()
         if std.os.target() is .MacOs { if !ready { ready = Mac.setup(s.window.core.host_handle()) == 1 } }
     }
+    if mine != saved { save(kept, mine) }
     s.window.close()
     0
+}
+
+/// The settings of the last time, or the usual ones.
+pub fn last_settings(kept: Option<str>) -> Settings needs { std.sys.Fs } {
+    let .Some(dir) = kept else { return Settings {} }
+    Settings.read(std.sys.Fs.read_text("$dir/settings.json") ?? "")
+}
+
+/// Keeps the settings for the next start. Without a folder to write to they are gone then.
+fn save(kept: Option<str>, s: Settings) needs { std.sys.Fs } {
+    let .Some(dir) = kept else { return }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write("$dir/settings.json", std.bytes.of_str(s.written()))? }
 }
 
 /// Remembers the background: dark if the file `dark` exists.
@@ -133,8 +158,11 @@ pub fn pictures(dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Proce
         s.picture.plain = true
         s.picture.last = .None
         if !s.save(m, what.clone(), "$dir/$file.png") { ok = false }
-        if file == "rest" || file == "fist" {
-            if file == "rest" { what.state = "waiting"; what.done = [0.0; 4]; what.live = false } else { what.session = true }
+        if file != "pointing" {
+            if file == "rest" { what.state = "waiting"; what.done = [0.0; 4]; what.live = false }
+            if file == "fist" { what.session = true }
+            if file == "pinch" { what.settings = Settings { smoothing: true, ..Settings {} } }
+            s.picture.open = file == "pinch"
             s.picture.plain = false
             for (look, dark) in [("blue", false), ("dark", true)] {
                 let again = what.clone()

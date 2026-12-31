@@ -1,7 +1,14 @@
 /// The picture: both hands as triangles, sorted back to front, and the text around them.
 namespace vhi
 
-@derive(Copy, Eq) pub enum Msg { Press { key: Key }, Background }
+@derive(Copy, Eq) pub enum Msg {
+    Press { key: Key }
+    Background
+    /// Opens the settings or closes them.
+    Open
+    Turn { what: Setting, to: f32 }
+    Reset
+}
 
 /// Everything the picture depends on.
 @derive(Eq) pub struct Shown {
@@ -19,6 +26,7 @@ namespace vhi
     /// MyoGestic records, so the keys are off.
     session: bool = false
     dark: bool = false
+    settings: Settings = Settings {}
     w: f32
     h: f32
 }
@@ -29,18 +37,21 @@ namespace vhi
 fn Rgb.ink(c: Rgb) -> ui.Color { ui.Color.srgb(c.r, c.g, c.b, 1.0) }
 
 /// `soft` is for the smaller text, `track` lies behind keys and bars, `skin` belongs to the hand to
-/// copy and `grey` to the predicted one.
-@derive(Copy) struct Theme { ground: Rgb, ink: Rgb, soft: Rgb, track: Rgb, skin: Rgb, grey: Rgb }
+/// copy and `grey` to the predicted one. The settings lie on `track`: `rail` is a slider's way, `cap`
+/// a key and `note` the smaller text there.
+@derive(Copy) struct Theme { ground: Rgb, ink: Rgb, soft: Rgb, track: Rgb, skin: Rgb, grey: Rgb, rail: Rgb, cap: Rgb, note: Rgb }
 
 /// The blue of FAU's Faculty of Engineering. White on it is only just readable, so small text is
 /// white and bold too.
 const BLUE: Theme = Theme {
     ground: Rgb { r: 87, g: 128, b: 153 }, ink: Rgb { r: 255, g: 255, b: 255 }, soft: Rgb { r: 255, g: 255, b: 255 }
     track: Rgb { r: 52, g: 86, b: 106 }, skin: Rgb { r: 255, g: 226, b: 206 }, grey: Rgb { r: 255, g: 255, b: 255 }
+    rail: Rgb { r: 107, g: 138, b: 155 }, cap: Rgb { r: 31, g: 60, b: 76 }, note: Rgb { r: 227, g: 235, b: 239 }
 }
 const DARK: Theme = Theme {
     ground: Rgb { r: 23, g: 33, b: 41 }, ink: Rgb { r: 243, g: 245, b: 246 }, soft: Rgb { r: 169, g: 183, b: 192 }
     track: Rgb { r: 51, g: 66, b: 77 }, skin: Rgb { r: 239, g: 184, b: 150 }, grey: Rgb { r: 205, g: 211, b: 214 }
+    rail: Rgb { r: 95, g: 113, b: 125 }, cap: Rgb { r: 23, g: 33, b: 41 }, note: Rgb { r: 201, g: 211, b: 217 }
 }
 
 /// A corner on the screen. `z` grows towards the camera.
@@ -68,6 +79,10 @@ pub struct Picture {
     plain: bool
     /// The keys pressed since the clock last took them.
     pressed: Vec<Key>
+    /// The settings changed since then.
+    turned: Vec<(Setting, f32)>
+    /// The settings are open.
+    open: bool
     dark: bool
     logo: ui.ImageId
     tris: Vec<ui.engine.TriInst>
@@ -85,7 +100,7 @@ pub struct Picture {
 
 pub fn Picture.new() -> Picture {
     Picture {
-        last: .None, plain: false, pressed: [], dark: false, logo: ui.ImageId.none(), tris: [], points: [], corners: [], front: [], order: []
+        last: .None, plain: false, pressed: [], turned: [], open: false, dark: false, logo: ui.ImageId.none(), tris: [], points: [], corners: [], front: [], order: []
         skin: shades(0.95, 0.76, 0.65, .None), grey: shades(0.6652, 0.6652, 0.6652, .None)
         faint: shades(0.6652, 0.6652, 0.6652, .Some(BLUE.ground)), faint_dark: shades(0.6652, 0.6652, 0.6652, .Some(DARK.ground))
     }
@@ -224,6 +239,8 @@ fn Picture.hands(mut p: Picture, m: Model, s: Shown) {
 
 /// Takes over what to show. False if nothing changed.
 pub fn Picture.update(mut p: Picture, m: Model, move s: Shown) -> bool {
+    // MyoGestic's own values count while it records.
+    if s.session { p.open = false }
     let hands = true
     if p.last is .Some(l) {
         if l == s { return false }
@@ -285,11 +302,12 @@ pub fn draw(p: Picture, mut v: ui.View<Msg>) {
     let back = v.style(ui.Style { bg: .Some(t.ground.ink()) })
     // The text stands in the same 16:9 as the hands, and below the buttons of a Mac's window.
     let (side, above) = ((s.w - size * 16.0 / 9.0) * 0.5 + 44.0 * k, (s.h - size) * 0.5 + 28.0 * k)
-    v.col("window", ui.Box { h: .Fill, justify: .SpaceBetween, pad: ui.Insets { left: side, top: std.num.max<f32>(above, 36.0), right: side, bottom: above }, style: back }) { mut v =>
+    v.col("window", ui.Box { h: .Fill, justify: .SpaceBetween, style: back }) { mut v =>
         // Reading the width keeps Blood from drawing on its own while the window is resized, without the hands.
         let _ = v.width()
         v.tri(ui.engine.tri_solid(0.0, 0.0, s.w, 0.0, 0.0, s.h, ui.Color.clear(), 1.0, ui.engine.NO_CLIP, 0u32))
         v.key(.Char { ch: 98 }, ui.Mods {}, Msg.Background)
+        v.key(.Char { ch: 115 }, ui.Mods {}, Msg.Open)
         v.key(.Left, ui.Mods {}, Msg.Press { key: .Left })
         v.key(.Right, ui.Mods {}, Msg.Press { key: .Right })
         v.key(.Down, ui.Mods {}, Msg.Press { key: .Down })
@@ -297,8 +315,12 @@ pub fn draw(p: Picture, mut v: ui.View<Msg>) {
         v.key(.Space, ui.Mods {}, Msg.Press { key: .Space })
         // Below this size nobody can read it.
         if !p.plain && size >= 200.0 {
-            v.row("top", ui.Box { gap: 88.0 * k }) { mut v => copy(mut v, s, t, k, size); prediction(mut v, s, t, k) }
-            foot(mut v, p, s, t, k)
+            v.row("top", ui.Box { gap: 88.0 * k, pad: ui.Insets { left: side, top: std.num.max<f32>(above, 36.0), right: side, bottom: 0.0 } }) { mut v => copy(mut v, s, t, k, size); prediction(mut v, s, t, k) }
+            if p.open && !s.session {
+                v.row("settings", ui.Box { h: .Fixed { pt: above + 104.0 * k }, gap: 88.0 * k, pad: ui.Insets { left: side, top: 14.0 * k, right: side, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(t.track.ink()) }) }) { mut v => panel(mut v, s, t, k) }
+            } else {
+                v.row("foot", ui.Box { align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: side, top: 0.0, right: side, bottom: above } }) { mut v => foot(mut v, p, s, t, k) }
+            }
         }
     }
 }
@@ -330,29 +352,129 @@ fn copy(mut v: ui.View<Msg>, s: Shown, t: Theme, k: f32, size: f32) {
     }
 }
 
+/// What arrives for the predicted hand. Smoothing changes the recorded stream too, so it says that.
+fn signal(s: Shown) -> str {
+    if !s.live { "No signal yet" } else if s.settings.smoothing { "Live, smoothed" } else { "Live" }
+}
+
 fn prediction(mut v: ui.View<Msg>, s: Shown, t: Theme, k: f32) {
     let (small, now) = (bold(mut v, 19.0 * k, t.soft), bold(mut v, 26.0 * k, t.grey))
     v.col("prediction", ui.Box { gap: 12.0 * k }) { mut v =>
         v.text("what", "Prediction", small)
-        v.text("live", if s.live { "Live" } else { "No signal yet" }, now)
+        v.text("live", signal(s), now)
     }
 }
 
 fn foot(mut v: ui.View<Msg>, p: Picture, s: Shown, t: Theme, k: f32) {
-    let small = bold(mut v, 19.0 * k, t.soft)
-    v.row("foot", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
-        if s.session {
-            v.text("session", "Recording. MyoGestic moves the hand.", small)
-        } else {
-            v.row("keys", ui.Box { w: .Hug, gap: 24.0 * k, align: .Center }) { mut v =>
-                key(mut v, "← →", "Choose", t, k)
-                key(mut v, "↓", "Start", t, k)
-                key(mut v, "↑", "Stop", t, k)
-                key(mut v, "Space", "Freeze", t, k)
-                key(mut v, "B", if s.dark { "Blue" } else { "Dark" }, t, k)
+    if s.session {
+        let small = bold(mut v, 19.0 * k, t.soft)
+        v.text("session", "Recording. MyoGestic moves the hand.", small)
+    } else {
+        v.row("keys", ui.Box { w: .Hug, gap: 24.0 * k, align: .Center }) { mut v =>
+            key(mut v, "← →", "Choose", t, k)
+            key(mut v, "↓", "Start", t, k)
+            key(mut v, "↑", "Stop", t, k)
+            key(mut v, "Space", "Freeze", t, k)
+            key(mut v, "B", if s.dark { "Blue" } else { "Dark" }, t, k)
+            v.row("open", ui.Box.hug()) { mut v => v.on_click(Msg.Open); key(mut v, "S", "Settings", t, k) }
+        }
+    }
+    v.image("logo", ui.Size { w: 239.0 * k, h: 48.0 * k }, p.logo)
+    v.describe_image("n-squared lab and FAU")
+}
+
+/// Seconds or Hz as text. MyoGestic can set any number, and an absurd one must still fit.
+fn short(x: f32, digits: u64) -> str { std.text.fmt_f32_fixed(std.num.min<f32>(x, 999.0), digits) }
+
+/// The line above what changes a setting. High enough for the fonts of Linux and Windows.
+fn caption(mut v: ui.View<Msg>, name: str, value: str, c: Rgb, t: Theme, k: f32) {
+    let (left, right) = (bold(mut v, 19.0 * k, t.ink), bold(mut v, 19.0 * k, c))
+    v.row("caption", ui.Box { h: .Fixed { pt: 28.0 * k }, justify: .SpaceBetween, align: .Center }) { mut v => v.text("name", name, left); v.text("value", value, right) }
+}
+
+/// Changes one setting with the mouse, and with the arrow keys once it was used.
+fn slider(mut v: ui.View<Msg>, name: str, what: Setting, s: Settings, digits: u64, unit: str, c: Rgb, t: Theme, k: f32) {
+    let (now, r) = (s.of(what), what.range())
+    let (wide, thumb) = (160.0 * k, 20.0 * k)
+    let x = (wide - thumb) * ui.kit.slider_ratio(now, r)
+    let value = "${short(now, digits)} $unit"
+    // A delay without smoothing changes nothing.
+    let off = what == .Delay && !s.smoothing
+    let column = v.style(ui.Style { opacity: if off { 0.45 } else { 1.0 } })
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    let (rail, over) = (v.style(ui.Style { bg: .Some(t.rail.ink()), radius: 3.0 * k }), v.style(ui.Style { bg: .Some(c.ink()), radius: 3.0 * k }))
+    v.col(name, ui.Box { w: .Fixed { pt: wide }, style: column }) { mut v =>
+        caption(mut v, name, value, c, t, k)
+        v.stack("rail", ui.Box { h: .Fixed { pt: 32.0 * k } }) { mut v =>
+            let set = v.scope_id().child("set")
+            if !off {
+                let (less, more) = (Msg.Turn { what, to: ui.kit.slider_step_by(now, -1, r) }, Msg.Turn { what, to: ui.kit.slider_step_by(now, 1, r) })
+                v.button_box("set", "", .Fill, .Fill, clear, more)
+                v.describe_label(name)
+                v.describe(0, value)
+                v.on_drag(|e: ui.DragEvent| -> Option<Msg> {
+                    if e.kind is .Cancel || e.rect.w <= thumb { return .None }
+                    let next = ui.kit.slider_from_ratio((e.x - e.rect.x - thumb * 0.5) / (e.rect.w - thumb), r)
+                    if next == now { .None } else { .Some(Msg.Turn { what, to: next }) }
+                })
+                v.on_key(.Left, ui.Mods {}, less)
+                v.on_key(.Right, ui.Mods {}, more)
+            }
+            let round = v.style(ui.Style { bg: .Some(c.ink()), corners: .Circle, focus_for: set })
+            v.row("way", ui.Box { h: .Fill, align: .Center }) { mut v => v.decorative(); v.col("line", ui.Box { h: .Fixed { pt: 6.0 * k }, style: rail }) { mut _v => {} } }
+            v.row("part", ui.Box { h: .Fill, align: .Center }) { mut v => v.decorative(); v.col("line", ui.Box { w: .Fixed { pt: x + thumb * 0.5 }, h: .Fixed { pt: 6.0 * k }, style: over }) { mut _v => {} } }
+            v.row("thumb", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => v.decorative(); v.col("dot", ui.Box { w: .Fixed { pt: thumb }, h: .Fixed { pt: thumb }, style: round }) { mut _v => {} } }
+        }
+    }
+}
+
+fn switch(mut v: ui.View<Msg>, s: Settings, t: Theme, k: f32) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    let word = bold(mut v, 19.0 * k, t.ink)
+    v.col("Smoothing", ui.Box { w: .Fixed { pt: 160.0 * k } }) { mut v =>
+        caption(mut v, "Smoothing", "", t.ink, t, k)
+        v.stack("rail", ui.Box { h: .Fixed { pt: 32.0 * k } }) { mut v =>
+            let back = v.style(ui.Style { bg: .Some((if s.smoothing { t.grey } else { t.rail }).ink()), corners: .Capsule, focus_for: v.scope_id().child("set") })
+            let knob = v.style(ui.Style { bg: .Some((if s.smoothing { t.track } else { t.ink }).ink()), corners: .Circle })
+            v.button_box("set", "", .Fill, .Fill, clear, Msg.Turn { what: .Smoothing, to: if s.smoothing { 0.0 } else { 1.0 } })
+            v.describe_label("Smoothing")
+            v.describe_switch(s.smoothing)
+            v.row("look", ui.Box { h: .Fill, gap: 10.0 * k, align: .Center }) { mut v =>
+                v.decorative()
+                v.row("back", ui.Box { w: .Fixed { pt: 48.0 * k }, h: .Fixed { pt: 28.0 * k }, align: .Center, pad: ui.Insets { left: if s.smoothing { 24.0 * k } else { 4.0 * k }, top: 0.0, right: 0.0, bottom: 0.0 }, style: back }) { mut v =>
+                    v.col("knob", ui.Box { w: .Fixed { pt: 20.0 * k }, h: .Fixed { pt: 20.0 * k }, style: knob }) { mut _v => {} }
+                }
+                v.text("word", if s.smoothing { "On" } else { "Off" }, word)
             }
         }
-        v.image("logo", ui.Size { w: 239.0 * k, h: 48.0 * k }, p.logo)
-        v.describe_image("n-squared lab and FAU")
+    }
+}
+
+/// The settings, each below the hand it changes.
+fn panel(mut v: ui.View<Msg>, s: Shown, t: Theme, k: f32) {
+    let (now, half) = (s.settings, ui.Box { w: .Fixed { pt: 552.0 * k }, gap: 10.0 * k })
+    let (note, word) = (bold(mut v, 16.0 * k, t.note), bold(mut v, 19.0 * k, t.ink))
+    let above = ui.Insets { left: 0.0, top: 2.0 * k, right: 0.0, bottom: 0.0 }
+    v.col("copy", half) { mut v =>
+        v.row("dials", ui.Box { gap: 36.0 * k, pad: above }) { mut v =>
+            slider(mut v, "Speed", .Speed, now, 2, "Hz", t.skin, t, k)
+            slider(mut v, "Hold", .Hold, now, 1, "s", t.skin, t, k)
+            slider(mut v, "Rest", .Rest, now, 1, "s", t.skin, t, k)
+        }
+        let d = s.spans
+        v.text("note", "Closing and opening take ${short(d[0], 1)} s each, one round ${short(d[0] + d[1] + d[2] + d[3], 1)} s.", note)
+    }
+    v.col("prediction", half) { mut v =>
+        v.row("line", ui.Box { justify: .SpaceBetween }) { mut v =>
+            v.row("dials", ui.Box { w: .Hug, gap: 36.0 * k, pad: above }) { mut v =>
+                switch(mut v, now, t, k)
+                slider(mut v, "Delay", .Delay, now, 2, "s", t.grey, t, k)
+            }
+            v.row("ends", ui.Box { w: .Hug, h: .Fixed { pt: 32.0 * k }, gap: 20.0 * k, align: .Center }) { mut v =>
+                if !now.usual() { v.row("reset", ui.Box.hug()) { mut v => v.on_click(Msg.Reset); v.text("word", "Reset", word) } }
+                v.row("close", ui.Box.hug()) { mut v => v.on_click(Msg.Open); key(mut v, "S", "Close", Theme { track: t.cap, soft: t.ink, ..t }, k) }
+            }
+        }
+        v.text("note", if now.smoothing { "Calmer, but later. VHI_Predict carries the smoothed values." } else { "The grey hand jumps to every new value." }, note)
     }
 }

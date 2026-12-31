@@ -214,6 +214,14 @@ test "blending moves by speed times time and never past the target" {
     assert near(published(f.pose()), one(2, 0.8))
 }
 
+test "a sweep goes there at once also with smoothing" {
+    let f = Follower { blend: true }
+    f.jump(2, 1.0)
+    assert published(f.pose()) == one(2, 1.0)
+    f.step(0.0167)
+    assert published(f.pose()) == one(2, 1.0)
+}
+
 test "a cycle lasts as long as it was set to" {
     let c = ControlHand.new()
     assert c.start_trajectory("Index", 1.0, 0.0, 0.0)
@@ -268,4 +276,63 @@ test "the keys work again once whoever recorded is gone" {
     c.press(.Up, true)
     assert c.trajectory == ""
     assert !c.session
+}
+
+test "a setting stays in its range and on its steps" {
+    let s = Settings {}
+    assert s.with(.Speed, 0.0).speed == 0.05
+    assert s.with(.Speed, 9.0).speed == 2.0
+    assert std.f32.abs(s.with(.Hold, 3.47).hold - 3.5) < 0.0001
+    assert s.with(.Rest, -1.0).rest == 0.0
+    assert s.with(.Smoothing, 1.0).smoothing && !s.with(.Smoothing, 0.0).smoothing
+    assert s.with(.Delay, 0.0).delay == 0.05
+}
+
+test "kept settings come back, and a broken file means the usual ones" {
+    let s = Settings {}.with(.Hold, 3.4).with(.Smoothing, 1.0).with(.Delay, 0.35)
+    assert Settings.read(s.written()) == s
+    assert Settings.read("") == Settings {}
+    assert Settings.read(r"{5") == Settings {}
+    assert Settings.read(Settings { speed: 0.0, hold: 1.0e9, rest: 1.0, smoothing: false, delay: 0.0 }.written()) == Settings { speed: 0.05, hold: 10.0, rest: 1.0, smoothing: false, delay: 0.05 }
+}
+
+test "the hands take every setting and give it back" {
+    let h = Hands.new(Settings {})
+    assert h.settings() == Settings {}
+    for w in SETTINGS {
+        let r = w.range()
+        for i in 0..201u64 {
+            let to = ui.kit.slider_from_ratio(i.to_f32() / 200.0, r)
+            h.turn(w, to, false)
+            assert std.f32.abs(h.settings().of(w) - to) < 0.0001
+        }
+        h.turn(w, Settings {}.of(w), false)
+        assert h.settings().usual()
+    }
+}
+
+test "the hand doesn't leap while somebody changes the settings" {
+    let h = Hands.new(Settings {})
+    h.control.key(.Right)
+    h.control.key(.Down)
+    let before = 0.0f32
+    for i in 0..3000u64 {
+        // Every value of the three sliders, back and forth.
+        let r = std.f32.abs(std.f32.sin(i.to_f32() * 0.37))
+        let w = [Setting.Speed, .Hold, .Rest][i % 3]
+        h.turn(w, ui.kit.slider_from_ratio(r, w.range()), false)
+        assert std.f32.abs(h.control.reach() - before) < 0.0001
+        h.control.step(0.0167, false)
+        before = h.control.reach()
+    }
+}
+
+test "MyoGestic's recording can't be disturbed from the panel" {
+    let h = Hands.new(Settings {})
+    h.control.session = true
+    h.turn(.Hold, 4.0, false)
+    assert h.settings() == Settings {}
+    // Whoever recorded is gone.
+    h.turn(.Hold, 4.0, true)
+    assert h.settings().hold == 4.0
 }

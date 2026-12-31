@@ -1,6 +1,6 @@
 #!/bin/sh
-# Tests tagged "files" read files. They run as native code and load liblsl. The others run in Blood's
-# own VM, which reads no files and needs no liblsl.
+# Tests tagged "files" read files or draw a window without a screen. They run as native code and load
+# liblsl. The others run in Blood's own VM, which can do neither and needs no liblsl.
 set -e
 cd "$(dirname "$0")"
 BLOOD=${BLOOD:-$HOME/.blood/bin/blood}
