@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [3.0.0] - not released yet
 
+**Don't mix wrist recordings or models from before and after 3.0:** the wrist now moves around the right axes.
+
 **VHI is a new, small program, written in [Blood](https://github.com/anomalyco/blood) instead of Godot and C#.** Streams,
 gRPC calls and values are those of 2.1, and MyoGestic drives it unchanged.
 [Upgrading to VHI 3.0](https://nsquaredlab.github.io/MyoGestic-VHI/upgrading-to-v3/) has the details.
@@ -45,8 +47,8 @@ gRPC calls and values are those of 2.1, and MyoGestic drives it unchanged.
 - **`$LSLAPICFG` no longer reaches VHI's liblsl; `$VHI_LSLAPICFG` does.** MyoGestic sets `LSLAPICFG` for itself, and VHI
   inherited it when MyoGestic started it. VHI ends with an error if the file is missing or empty.
 - **While a gRPC client is connected, VHI looks for missing streams every 5 s** instead of up to every 30 s.
-- **Of two streams with the same name, the one started last wins.** A program that was stopped can leave its stream
-  behind for a while.
+- **When VHI finds two streams with the same name, it takes the one started last.** A program that was stopped can leave
+  its stream behind for a while. A stream that VHI already receives stays until it is silent for 5 s.
 - **Thumb flexion also turns the thumb towards the fingers**, up to 40° at `+1`, so the tip can reach between index and
   middle finger for a three-finger pinch. Published values don't change.
 

@@ -40,7 +40,7 @@ denotes. There is one encoding, so nothing is negotiated. Neither needs a reques
 arrived on **any** of them within the last five seconds, and runs its own movements otherwise. Both families
 work the same way; the control hand's used to need a handshake and no longer does.
 
-All are resolved **by name**. Of two streams with the same name, the one started last wins.
+All are resolved **by name**. Of two streams with the same name, VHI takes the one started last, but keeps one that it already receives.
 One search covers every name still missing. See
 [where VHI looks](../concepts/lsl-streams.md#where-vhi-looks).
 

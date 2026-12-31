@@ -42,8 +42,10 @@ to run your own build, [build it](how-to/build-and-export.md) and set `VHI_PATH`
 | | You need |
 |---|---|
 | Mac | Apple silicon and macOS 14.4 or newer |
-| Windows | 64-bit Windows 11 (older ones are not tested) |
+| Windows | 64-bit Windows 11 |
 | Linux | x86-64, Ubuntu 24.04 or as new, and a Vulkan driver ([packages](getting-started.md#linux)) |
+
+[Getting Started](getting-started.md#install) says on which of them it was tested.
 
 ## What is gone
 

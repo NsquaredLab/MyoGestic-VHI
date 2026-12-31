@@ -42,7 +42,7 @@ With MyoGestic installed:
 python -m myogestic.tools.install_vhi
 ```
 
-Or unpack the file for your computer from the [releases](https://github.com/NsquaredLab/MyoGestic-VHI/releases) and start it. It needs a Mac with Apple silicon and macOS 14.4, Windows 11, or Ubuntu 24.04 (or as new) with a Vulkan driver. [Getting Started](docs/getting-started.md) has the details.
+Or unpack the file for your computer from the [releases](https://github.com/NsquaredLab/MyoGestic-VHI/releases) and start it. It needs a Mac with Apple silicon and macOS 14.4, Windows 11, or Ubuntu 24.04 (or as new) with a Vulkan driver. [Getting Started](docs/getting-started.md) has the details and says what was tested.
 
 **←/→** choose a movement, **↓/↑** start and stop it, **space** freezes the hand, **B** switches the background.
 

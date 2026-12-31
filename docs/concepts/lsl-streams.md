@@ -46,8 +46,9 @@ Otherwise the wait doubles up to 30 s.
 ### Reading VHI's outlets
 
 MyoGestic, and any program with liblsl's normal settings, finds `VHI_Control` and
-`VHI_Predict` on the same computer without help. Two cases need `KnownPeers = {127.0.0.1}`
-in the reading program's liblsl settings:
+`VHI_Predict` without help, on the same computer and on another one in the same network. Two
+cases on the same computer need `KnownPeers = {127.0.0.1}` in the reading program's liblsl
+settings:
 
 - the program itself looks only on its own computer (`ResolveScope = machine`) with liblsl
   1.16 or 1.17, or
@@ -83,8 +84,9 @@ opened. Tolerating a wider one would mean reading element zero of somebody's
 whole-pose frame, which is the thumb — and rendering the thumb on every DOF is
 exactly the sort of wrong that never reports itself.
 
-If two streams have the same name, VHI takes the one that was started last: a program that
-was stopped can leave its stream behind for a while.
+If VHI finds two streams with the same name, it takes the one that was started last: a program that
+was stopped can leave its stream behind for a while. A stream that VHI already receives stays until it
+is silent for 5 s, so stop the old program before you start a new one.
 
 The inlet rate is **whatever the producer pushes**, per stream. MyoGestic's
 default prediction loop runs at ~32 Hz, but VHI itself doesn't impose or assume

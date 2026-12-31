@@ -52,7 +52,7 @@ the rest, and a name nobody publishes costs only an unresolved lookup.
 | Channels | **1 × `float32`**, exactly. Any other width is refused outright — see below |
 | Rate | the producer's, per stream. MyoGestic's prediction loop is ~32 Hz; VHI imposes nothing |
 | Resolution | by **name** only. One search covers every stream still missing: every 5 s while a gRPC client is connected or streams come and go, otherwise up to 30 s apart |
-| Same name twice | the stream that was started last wins |
+| Same name twice | VHI takes the one started last, but keeps one that it already receives |
 | Values | clamped to `[-1, 1]`. A sample that is not a finite number is skipped |
 | Type | **not checked.** A stream is *found* on its name alone; the type it advertises is informational |
 | Goes stale after | 5 s of silence. VHI drops that one inlet and looks for the name again, so the next producer of it is picked up |

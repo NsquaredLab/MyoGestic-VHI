@@ -18,8 +18,11 @@ needs the ones beside it.
 | | File | Needs |
 |---|---|---|
 | Mac | `VHI-macos-arm64.zip` | Apple silicon, macOS 14.4 or newer |
-| Windows | `VHI-windows-x64.zip` | 64-bit Windows 11 (older ones are not tested) |
+| Windows | `VHI-windows-x64.zip` | 64-bit Windows 11 |
 | Linux | `VHI-linux-x64.tar.gz` | x86-64, Ubuntu 24.04 or as new, a Vulkan driver |
+
+Tested so far: macOS 27, and Ubuntu 24.04 on a virtual screen. On Windows 11 only how the hands are drawn, not yet the
+window or the streams.
 
 ### Mac
 
