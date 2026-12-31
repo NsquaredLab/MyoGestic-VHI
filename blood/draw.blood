@@ -239,7 +239,7 @@ fn Picture.hands(mut p: Picture, m: Model, s: Shown) {
 
 /// Takes over what to show. False if nothing changed.
 pub fn Picture.update(mut p: Picture, m: Model, move s: Shown) -> bool {
-    // MyoGestic's own values count while it records.
+    // Nobody changes them while MyoGestic records.
     if s.session { p.open = false }
     let hands = true
     if p.last is .Some(l) {

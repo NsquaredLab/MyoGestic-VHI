@@ -35,8 +35,9 @@ gRPC calls and values are those of 2.1, and MyoGestic drives it unchanged.
   resting to come. The predicted hand is faded while no prediction arrives. B switches between a blue and a dark
   background.
 - **VHI remembers its settings.** The panel, now opened with S, has the speed, hold and rest times of the control hand
-  and the smoothing of the predicted one. Smoothing is set as a delay: 0.2 s is the speed 5 of before. While smoothing is
-  on, the window says so, because `VHI_Predict` then carries the smoothed values.
+  and the smoothing of the predicted one. As before, a recording that comes without times of its own uses these.
+  Smoothing is set as a delay: 0.2 s is the speed 5 of before. While smoothing is on, the window says so, because
+  `VHI_Predict` then carries the smoothed values.
 - **`--peer COMPUTER`** takes the streams of another computer.
 - A logo and icon of its own. On Linux, `add-to-menu.sh` puts it into the applications menu.
 

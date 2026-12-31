@@ -48,8 +48,12 @@ VHI remembers what is chosen in the window, in the folder `vhi` in `~/.config`, 
 are in `settings.json`; without that file the defaults come back.
 
 A program can set the same values over gRPC. They count until somebody changes them again or VHI ends, and VHI doesn't
-remember them. While MyoGestic records, the settings can't be opened. `StartRecordingTrajectory` leaves a time alone if it
-gets a negative number, and the frequency if it gets 0 or less.
+remember them. While MyoGestic records, the settings can't be opened.
+
+!!! warning "The settings also count for recordings"
+    `StartRecordingTrajectory` leaves a time alone if it gets a negative number, and the frequency if it gets 0 or less.
+    MyoGestic's `start_trajectory` sends exactly that unless it is given times. Then the speed, hold and rest chosen in the
+    window count, also those from last week. For the same recording every time, give all three.
 
 !!! warning "Smoothing changes what is recorded"
     `VHI_Predict` carries the hand as it is shown, so with smoothing on it is calmer and later than the model's output. The
