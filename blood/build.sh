@@ -10,7 +10,7 @@ Darwin)
     # The oldest macOS that Blood can build for.
     export MACOSX_DEPLOYMENT_TARGET=14.4
     app=dist/VHI.app/Contents
-    mkdir -p "$app/MacOS" "$app/Resources"
+    rm -rf dist/VHI.app && mkdir -p "$app/MacOS" "$app/Resources"
     "$blood" build --release -o "$app/MacOS/Virtual Hand Interface"
     cp build/liblsl.2.dylib "$app/MacOS/"
     cp hand.bin logo.png icon.icns THIRD-PARTY.txt lib/LICENSE.liblsl ../LICENSE "$app/Resources/"
@@ -30,7 +30,7 @@ Darwin)
 </dict></plist>
 P
     codesign --force --deep --sign - dist/VHI.app
-    ditto -ck --sequesterRsrc --keepParent dist/VHI.app dist/VHI-macos-arm64.zip
+    ditto -ck --norsrc --noextattr --noqtn --keepParent dist/VHI.app dist/VHI-macos-arm64.zip
     ;;
 Linux)
     # Blood finds wgpu-native (lib/fetch-wgpu.sh) only if this is set.

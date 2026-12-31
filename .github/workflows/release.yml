@@ -73,15 +73,31 @@ jobs:
           sh blood/test.sh
           sh blood/build.sh
 
-      # Linux only: the tests need a window, and there a virtual screen will do.
       - name: Set up uv
-        if: runner.os == 'Linux'
         uses: astral-sh/setup-uv@v8.1.0
 
+      - name: Compare the hands of the packed program with the saved pictures
+        run: |
+          mkdir unpacked pictures
+          case ${{ matrix.artifact }} in
+            *.tar.gz) tar -xzf "blood/dist/${{ matrix.artifact }}" -C unpacked ;;
+            *) unzip -q "blood/dist/${{ matrix.artifact }}" -d unpacked ;;
+          esac
+          case $RUNNER_OS in
+            Linux) vhi=unpacked/VHI.x86_64 inside=--inside ;;
+            Windows) vhi=unpacked/VHI.exe inside= ;;
+            macOS)
+              vhi="unpacked/VHI.app/Contents/MacOS/Virtual Hand Interface" inside=
+              codesign --verify --deep --strict unpacked/VHI.app
+              ;;
+          esac
+          "$vhi" --pictures pictures
+          uv run --no-project --with pillow --with numpy python tests/pictures.py pictures $inside
+
+      # Linux only: the tests need a window, and there a virtual screen will do.
       - name: Test the packed program
         if: runner.os == 'Linux'
         run: |
-          mkdir unpacked && tar -xzf "blood/dist/${{ matrix.artifact }}" -C unpacked
           VHI_BIN=$PWD/unpacked/VHI.x86_64 xvfb-run -a -s '-screen 0 1920x1200x24' \
             uv run --locked --group test pytest tests/test_v2_contract.py tests/test_blood.py tests/test_blood_process.py -m 'not slow'
 
@@ -128,11 +144,13 @@ jobs:
           awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = index($0, "[" v "]")} p && !/^## /' CHANGELOG.md >notes.md
           [ -s notes.md ]
 
-      - name: Create / update GitHub Release
+      # A draft: MyoGestic takes the latest release, and a draft is none. docs/how-to/build-and-export.md
+      # says what to try before publishing it.
+      - name: Draft the GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*
           body_path: notes.md
           generate_release_notes: true
-          draft: false
+          draft: true
           prerelease: false

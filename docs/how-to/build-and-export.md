@@ -50,9 +50,15 @@ uv run --no-project --with pillow --with numpy python tests/pictures.py /tmp/han
 
 ## Release
 
-Pushing a tag `v…` runs `.github/workflows/release.yml`. It builds the three files, checks that each is complete and that
-the tag matches the version in `blood/package.blood`, and takes the text from `CHANGELOG.md`. The version is also in
-`blood/service.blood`, which tells clients.
+MyoGestic installs the latest release, so everybody gets it at once. Therefore:
+
+1. Set the version in `blood/package.blood` and in `blood/service.blood`, which tells clients, and the date in
+   `CHANGELOG.md`.
+2. Merge into `main` only when you are about to release: that also updates this website.
+3. Push the tag `v…`. `.github/workflows/release.yml` builds the three files, compares the hands that each one draws with
+   the saved pictures, runs the other tests on Linux, and makes a **draft** with the text from `CHANGELOG.md`.
+4. Try the draft's Mac and Windows files on a real screen. On Windows also run the tests above that drive the program.
+   Then correct [what was tested](../getting-started.md#install) and publish the draft.
 
 The Mac app is not signed by a registered developer, so macOS asks people to
 [allow it once](../getting-started.md#mac).
