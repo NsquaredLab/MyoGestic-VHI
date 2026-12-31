@@ -15,9 +15,15 @@ trap 'rm -f "$package"' EXIT
 curl -fsSL -o "$package" "https://www.nuget.org/api/v2/package/SharpLSL.Native.$system/1.16.2.7"
 if command -v sha256sum >/dev/null; then got=$(sha256sum <"$package"); else got=$(shasum -a 256 <"$package"); fi
 [ "${got%% *}" = "$sum" ] || { echo "wrong checksum: $got" >&2; exit 1; }
-unzip -ojq "$package" "runtimes/$system/native/$from" -d .
-unzip -opq "$package" LICENSE >LICENSE.liblsl
-if [ "$system" = win-x64 ]; then "${DLLTOOL:-llvm-dlltool}" -m i386:x86-64 -d lsl.def -l lsl.lib; fi
+if [ "$system" = win-x64 ]; then
+    # Not every Git Bash has unzip, but the tar of Windows reads zip files.
+    "$SYSTEMROOT/System32/tar.exe" -xOf "$package" "runtimes/$system/native/$from" >"$from"
+    "$SYSTEMROOT/System32/tar.exe" -xOf "$package" LICENSE >LICENSE.liblsl
+    "${DLLTOOL:-llvm-dlltool}" -m i386:x86-64 -d lsl.def -l lsl.lib
+else
+    unzip -ojq "$package" "runtimes/$system/native/$from" -d .
+    unzip -opq "$package" LICENSE >LICENSE.liblsl
+fi
 mkdir -p ../build
 cp "$from" "../build/$ship"
 cp ../hand.bin ../logo.png ../build/

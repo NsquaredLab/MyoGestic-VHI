@@ -61,7 +61,8 @@ jobs:
           [ "${got%% *}" = "${{ matrix.sum }}" ] || { echo "::error::wrong checksum: $got"; exit 1; }
           mkdir "$RUNNER_TEMP/blood"
           case $file in
-            *.zip) unzip -q "$file" -d "$RUNNER_TEMP/blood" ;;
+            # Git Bash has no unzip there, but the tar of Windows reads zip files.
+            *.zip) "$SYSTEMROOT/System32/tar.exe" -xf "$file" -C "$RUNNER_TEMP/blood" ;;
             *) tar -xzf "$file" -C "$RUNNER_TEMP/blood" ;;
           esac
           rm "$file"
@@ -81,6 +82,7 @@ jobs:
           mkdir unpacked pictures
           case ${{ matrix.artifact }} in
             *.tar.gz) tar -xzf "blood/dist/${{ matrix.artifact }}" -C unpacked ;;
+            *windows*) "$SYSTEMROOT/System32/tar.exe" -xf "blood/dist/${{ matrix.artifact }}" -C unpacked ;;
             *) unzip -q "blood/dist/${{ matrix.artifact }}" -d unpacked ;;
           esac
           case $RUNNER_OS in
