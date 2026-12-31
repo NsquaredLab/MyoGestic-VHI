@@ -44,7 +44,7 @@ gRPC calls and values are those of 2.1, and MyoGestic drives it unchanged.
 ### Changed
 
 - **Smaller and lighter.** On a Mac, still hands take 1 % of a processor core and 51 MB of memory, and hands that
-  follow 32 poses a second 7 % and 170 MB. For 2.1.0 it was 19 % and 817 MB, and 29 % and 830 MB. The download is 2
+  follow 32 poses a second 8 % and 170 MB. For 2.1.0 it was 19 % and 817 MB, and 29 % and 830 MB. The download is 2
   to 6 MB instead of 160 MB.
 - **VHI looks for streams on its own computer only.** Searching the network over Wi-Fi has crashed Macs in our lab.
 - **`$LSLAPICFG` no longer reaches VHI's liblsl; `$VHI_LSLAPICFG` does.** MyoGestic sets `LSLAPICFG` for itself, and VHI

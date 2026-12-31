@@ -59,7 +59,7 @@ to run your own build, [build it](how-to/build-and-export.md) and set `VHI_PATH`
 ## What is new
 
 - **Small and light.** The download is 2 to 6 MB instead of about 160 MB. On a Mac, still hands take 1 % of a processor
-  core and 51 MB of memory, instead of 19 % and 817 MB. Hands that follow 32 poses a second take 7 % and 170 MB, instead
+  core and 51 MB of memory, instead of 19 % and 817 MB. Hands that follow 32 poses a second take 8 % and 170 MB, instead
   of 29 % and 830 MB.
 - **The window says what to do.** The name of the movement, what to do now, and a bar with the closing, holding, opening
   and resting still to come. While no prediction arrives, the grey hand is faded. ++b++ switches between a blue and a
