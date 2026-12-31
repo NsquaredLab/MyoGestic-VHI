@@ -82,6 +82,7 @@ publish.
 ### 2. Publish an outlet per DOF, and push
 
 ```python
+import time
 from pylsl import StreamInfo, StreamOutlet
 
 def dof_outlet(address, rate=32):
@@ -99,8 +100,10 @@ def dof_outlet(address, rate=32):
 index = dof_outlet("vhi.control.pose.index")
 thumb = dof_outlet("vhi.control.pose.thumb.flexion")
 
-index.push_sample([0.5])   # half-flexed; the control hand is now stream-driven
-thumb.push_sample([1.0])   # and the thumb follows, on its own timeline
+while True:
+    index.push_sample([0.5])   # half-flexed; the control hand is now stream-driven
+    thumb.push_sample([1.0])   # and the thumb follows
+    time.sleep(1 / 32)
 ```
 
 That is the whole activation: the hand renders each sample as it arrives, and no call
@@ -172,7 +175,11 @@ outlets = {
     for address in DIGITS
 }
 
-# 3. Continuous injection over LSL. The first sample is the activation.
+# 3. Continuous injection over LSL. The first sample is the activation. VHI looks for new
+#    streams every few seconds, and poses sent before it found them are lost.
+for outlet in outlets.values():
+    assert outlet.wait_for_consumers(30)
+
 LEVELS = [0.0, 0.5, 1.0]                # rest / half / full flexion per DOF
                                         # (standard: +1 flexes)
 SETTLE_S = 0.5                          # well inside the 5 s stale window

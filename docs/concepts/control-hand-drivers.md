@@ -19,11 +19,14 @@ handshake for the same idea, and no longer does.
 
 ```python
 # Nothing to declare, nothing to request. Publish, and the hand follows.
+import time
 from pylsl import StreamInfo, StreamOutlet
 
 info = StreamInfo("vhi.control.pose.index", "MyoGestic_Control", 1, 32, "float32", "cue")
 outlet = StreamOutlet(info)
-outlet.push_sample([0.5])   # the control hand's index half-flexes, and the hand is yours
+while True:
+    outlet.push_sample([0.5])   # the control hand's index half-flexes, and the hand is yours
+    time.sleep(1 / 32)
 ```
 
 **One DOF is enough to take the hand.** Requiring all nine would mean a producer that
