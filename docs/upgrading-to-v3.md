@@ -51,7 +51,6 @@ to run your own build, [build it](how-to/build-and-export.md) and set `VHI_PATH`
 
 | Gone | Instead |
 |---|---|
-| The panel with settings | Speed, hold and rest times come with [`StartRecordingTrajectory`](reference/grpc-api.md), smoothing with `SetPresentation`. Without them: 0.5 Hz, 1 s, 1 s, no smoothing. |
 | The Connection setting (never in a release) | The option [`--peer COMPUTER`](reference/configuration.md#options). |
 | The movement file `movements.toml` | The [17 movements](concepts/movements.md) are built in. For any other pose, [stream it](how-to/stream-a-custom-pose.md). An old file is not read. |
 | `PrecisionSphere`, `RockNRoll`, `Hook`, `PeaceSign`, `Pistol`, `ExtendedHand` | Nothing. They only showed with a movement file or a setting. |
@@ -65,6 +64,8 @@ to run your own build, [build it](how-to/build-and-export.md) and set `VHI_PATH`
 - **The window says what to do.** The name of the movement, what to do now, and a bar with the closing, holding, opening
   and resting still to come. While no prediction arrives, the grey hand is faded. ++b++ switches between a blue and a
   dark background.
+- **The settings are remembered.** ++s++ opens [speed, hold, rest and smoothing](reference/configuration.md#in-the-window)
+  along the bottom of the window. Smoothing is now set as a delay in seconds: 0.2 s is the speed 5 of before.
 - **A sweep takes as long as asked.** Before, `SweepControl` took up to one and a half times as long.
 - **An old trajectory can't stay behind.** When a pose stream takes over the control hand, a running recording trajectory
   ends at once, and `GetRecordingSessionState` says so.

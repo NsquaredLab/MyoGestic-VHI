@@ -142,7 +142,9 @@ make an unstable prediction stable. A build with blending on and no debounce sti
 jumps between states; it just does so smoothly, which is arguably worse because it
 looks deliberate. Blending is a target setting a client *writes* and never reads
 back — there is no field anywhere reporting whether it is on, precisely so nothing
-can be built on top of it.
+can be built on top of it. Somebody can also have turned it on in VHI's window, and VHI
+remembers that. A client that needs the hand to follow at once calls
+`SetPresentation(blend=False)`.
 
 ### Recording-session RPCs — coordination, not control
 

@@ -22,7 +22,6 @@ gRPC calls and values are those of 2.1, and MyoGestic drives it unchanged.
   write the version down with every wrist session.
 - **The outlets have new source names**, `control_hand_003_standard` and `predicted_hand_002`, and a new metadata entry
   `wrist_axes = anatomical`, so that recordings can be told apart. `config_file` says `built-in`.
-- **No settings panel.** Speed and times come with `StartRecordingTrajectory`, smoothing with `SetPresentation`.
 - **No movement file.** `movements.toml` is not read any more, the 17 movements are built in. For other poses, publish
   `vhi.control.pose.*` streams. `PrecisionSphere`, `RockNRoll`, `Hook`, `PeaceSign`, `Pistol` and `ExtendedHand` are gone.
 - **No Android app.**
@@ -35,6 +34,9 @@ gRPC calls and values are those of 2.1, and MyoGestic drives it unchanged.
 - **The window says what to do:** the movement's name, what to do now, and a bar with the closing, holding, opening and
   resting to come. The predicted hand is faded while no prediction arrives. B switches between a blue and a dark
   background.
+- **VHI remembers its settings.** The panel, now opened with S, has the speed, hold and rest times of the control hand
+  and the smoothing of the predicted one. Smoothing is set as a delay: 0.2 s is the speed 5 of before. While smoothing is
+  on, the window says so, because `VHI_Predict` then carries the smoothed values.
 - **`--peer COMPUTER`** takes the streams of another computer.
 - A logo and icon of its own. On Linux, `add-to-menu.sh` puts it into the applications menu.
 
@@ -59,6 +61,7 @@ gRPC calls and values are those of 2.1, and MyoGestic drives it unchanged.
 - **Unplugging a network adapter no longer stops VHI from finding streams.** liblsl lists the adapters once, and when one
   was gone, every later search failed until VHI was started again.
 - **`SweepControl` takes as long as asked.** It took up to one and a half times as long, so MyoGestic gave up on long ones.
+  With smoothing on, it now measures the whole turn and not only how far the hand got.
 - **A pose stream that takes over the control hand ends a running recording trajectory at once**, and
   `GetRecordingSessionState` says so.
 - **The keys work again after MyoGestic ended in the middle of a recording.**

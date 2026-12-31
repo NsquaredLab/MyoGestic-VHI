@@ -37,7 +37,7 @@ After a pause, for example because the computer slept, the clock goes on from no
 | File | Does |
 |---|---|
 | `rig.blood` | bones, values to degrees and back, the movements, bending the hand's surface |
-| `control.blood` | what the two hands do: movements, keys, streamed values, smoothing |
+| `control.blood` | what the two hands do: movements, keys, streamed values, smoothing, and the settings of these |
 | `lsl.blood` | streams in and out, the search, liblsl's settings |
 | `remote.blood` | connections and calls over gRPC, without knowing what a call means |
 | `service.blood` | the eight calls of `proto/remote_control.proto` |

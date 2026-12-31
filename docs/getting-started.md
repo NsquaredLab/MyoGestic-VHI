@@ -66,8 +66,9 @@ When the window opens, both hands are at rest. VHI is waiting for input. Three w
     | :material-arrow-up: | stop, back to rest |
     | ++space++ | freeze the hand where it is, or let it go again |
     | ++b++ | blue or dark background |
+    | ++s++ | open or close the [settings](reference/configuration.md#in-the-window): speed, hold, rest and smoothing |
 
-    While MyoGestic records, the keys for the hand do nothing.
+    While MyoGestic records, the keys for the hand and the settings do nothing.
 
 === "LSL (right hand)"
 

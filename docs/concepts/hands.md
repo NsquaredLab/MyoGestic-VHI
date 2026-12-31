@@ -15,7 +15,8 @@ of its own (`vhi.prediction.index` and its eight siblings) and is applied to the
 bones the moment it arrives. A DOF nobody is publishing holds what it was last
 commanded to, so a producer driving one finger moves one finger and the rest
 hold. Optionally the hand **blends** toward the commanded pose ([`SetPresentation`](grpc-control.md#smoothing-is-three-layers-not-one)),
-useful when the model output is noisy or arrives below display rate.
+useful when the model output is noisy or arrives below display rate. ++s++ in the window [turns this on
+too](../reference/configuration.md#in-the-window).
 
 `SetControl` can set the same nine values over gRPC, for low-rate updates. While
 nothing arrives, the hand is drawn faded and the window says "No signal yet".
@@ -45,7 +46,7 @@ name**.
 ### Sessions and keyboard authority
 
 While a MyoGestic recording session is active, VHI's local keyboard control of
-the control hand is **disabled** - set via the recording aid's `SetRecordingSession(true)`
+the control hand is **disabled**, and so are its settings - set via the recording aid's `SetRecordingSession(true)`
 call - so MyoGestic is the sole movement source for the recording. This is
 orthogonal to which driver is live: the session gate only gates the keyboard.
 If MyoGestic ends without calling it again, the first key pressed after it has

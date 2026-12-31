@@ -1,6 +1,7 @@
 # Configuration
 
-VHI has no settings file and no settings window. What can be chosen is on this page.
+Speed, times, smoothing and background are chosen in [the window](#in-the-window). For the rest there are options and one
+variable.
 
 ## Options
 
@@ -29,18 +30,30 @@ liblsl silently takes its own defaults, and those search the whole network.
 
 `LSLAPICFG` doesn't reach VHI. MyoGestic sets it for itself, and a program it starts would inherit it.
 
-## While it runs
+## In the window
 
-| What | Default | How to change it |
-|---|---|---|
-| Movements per second (closing or opening takes 1 / this) | 0.5 Hz | `StartRecordingTrajectory`, `frequency_hz` |
-| Time held closed | 1 s | the same, `hold_time_s` |
-| Time at rest | 1 s | the same, `rest_time_s` |
-| Smoothing of the predicted hand | off | `SetPresentation`, `blend` and `blend_speed` |
-| Background, blue or dark | blue | ++b++ in the window. VHI remembers it. |
+++s++ opens the settings and closes them. Change them with the mouse. The left and right arrow keys move the slider that
+was used last by one step.
 
-`StartRecordingTrajectory` leaves a time alone if it gets a negative number, and the frequency if it gets 0 or less. The
-keyboard uses the same three values.
+| What | Default | In the window | Over gRPC |
+|---|---|---|---|
+| **Speed**: movements per second. Closing takes 1 / this, and so does opening | 0.5 Hz | 0.05 to 2 Hz | `StartRecordingTrajectory`, `frequency_hz` |
+| **Hold**: time held closed | 1 s | 0 to 10 s | the same, `hold_time_s` |
+| **Rest**: time at rest | 1 s | 0 to 10 s | the same, `rest_time_s` |
+| **Smoothing** of the predicted hand | off | on or off | `SetPresentation`, `blend` |
+| **Delay** of the smoothing | 0.2 s | 0.05 to 1 s | the same, `blend_speed`, which is 1 / this |
+| Background, blue or dark | blue | ++b++ | - |
+
+VHI remembers what is chosen in the window, in the folder `vhi` in `~/.config`, on Windows in `%APPDATA%`. The settings
+are in `settings.json`; without that file the defaults come back.
+
+A program can set the same values over gRPC. They count until somebody changes them again or VHI ends, and VHI doesn't
+remember them. While MyoGestic records, the settings can't be opened. `StartRecordingTrajectory` leaves a time alone if it
+gets a negative number, and the frequency if it gets 0 or less.
+
+!!! warning "Smoothing changes what is recorded"
+    `VHI_Predict` carries the hand as it is shown, so with smoothing on it is calmer and later than the model's output. The
+    window then says "Live, smoothed".
 
 ## Fixed
 
