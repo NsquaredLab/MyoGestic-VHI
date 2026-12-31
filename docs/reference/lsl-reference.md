@@ -258,6 +258,7 @@ which stamps `pose_convention` into the session so a reader never has to guess.
 One outlet, one channel, named for the DOF it drives:
 
 ```python
+import time
 from pylsl import StreamInfo, StreamOutlet
 
 info = StreamInfo(
@@ -269,9 +270,12 @@ info = StreamInfo(
     source_id="my-source:vhi.prediction.index",
 )
 outlet = StreamOutlet(info)
-outlet.push_sample([0.0])   # rest
-outlet.push_sample([1.0])   # the predicted hand's index flexes; nothing else moves
+while True:
+    outlet.push_sample([1.0])   # the predicted hand's index flexes; nothing else moves
+    time.sleep(1 / 32)
 ```
+
+Keep sending: VHI looks for new streams every 5 to 30 s, and what was sent before it found one is lost.
 
 Drive a second DOF by creating a second outlet under its own address. Nothing links the
 two: they may run at different rates, and they may live in different processes.

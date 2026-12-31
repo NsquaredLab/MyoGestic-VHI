@@ -98,13 +98,16 @@
 <button type="button" data-address="{{ address }}" data-low="{{ low }}" aria-pressed="{{ 'true' if address == 'index' else 'false' }}">{{ name }}</button>
 {% endfor %}
 </div>
-<pre><code>from pylsl import StreamInfo, StreamOutlet
+<pre><code>import time
+from pylsl import StreamInfo, StreamOutlet
 
 info = StreamInfo("<b>vhi.prediction.<span id="address">index</span></b>",
                   "MyoGestic_Control", 1, 32,
                   "float32", "my_uid")
 outlet = StreamOutlet(info)
-outlet.push_sample([<b id="sample">1.00</b>])</code></pre>
+while True:
+    outlet.push_sample([<b id="sample">1.00</b>])
+    time.sleep(1 / 32)</code></pre>
 </div>
 <div id="try">
 <canvas id="single" role="img" aria-label="The grey hand moved by the chosen stream"></canvas>
