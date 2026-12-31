@@ -23,7 +23,8 @@ Check these points in this order:
 1. **Does your program still send values?** It must send them all the time, not only once.
 2. **Did you wait?** VHI can need about 30 seconds to find a new stream.
 3. **Is the name exactly right?** For example `vhi.prediction.index`. VHI can't warn you about a wrong name.
-4. **Does each stream have one channel?** VHI ignores other streams and gives no message.
+4. **Does each stream have one channel?** VHI ignores other streams and writes one message for each. You see it in
+   MyoGestic's launcher, or if you start VHI from a terminal.
 5. **Is the program on the same computer?** If not, start VHI with [`--peer`](reference/configuration.md#options), and open
    the firewalls of both computers.
 

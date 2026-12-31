@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] - 2026-12-31
+
+### Fixed
+
+- **VHI says again when it ignores a stream because of its channels.** 2.1 did, 3.0 and 3.1 said nothing, and the hand
+  just did not move. The message names the stream, once, in MyoGestic's launcher or in the terminal that VHI was started
+  from.
+
 ## [3.1.0] - 2026-12-31
 
 ### Added

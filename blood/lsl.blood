@@ -113,8 +113,9 @@ fn open_inlet(info: u64) -> u64 needs { Lsl } {
     inlet
 }
 
-/// One search for all streams that are wanted. Returns whether it opened one.
-fn search(slots: Slots) -> bool needs { Lsl } {
+/// One search for all streams that are wanted. Returns whether it opened one. `told` has the slots
+/// whose stream was already named for having more than one channel.
+fn search(slots: Slots, mut told: [bool; 18]) -> bool needs { Lsl, std.sys.Stdio } {
     let found: Vec<u64> = Vec.filled(FOUND, 0)
     let n = std.num.max<i32>(Lsl.resolve_all(mut found, FOUND.to_u32(), 1.0), 0).to_u64()
     let opened = false
@@ -124,7 +125,13 @@ fn search(slots: Slots) -> bool needs { Lsl } {
         // The newest of equal streams: an app that was stopped can leave its own behind.
         let best = 0u64
         for info in found.view_of()[0..n] {
-            if (Lsl.name(info).to_str() ?? "") != want || Lsl.channel_count(info) != 1 { continue }
+            if (Lsl.name(info).to_str() ?? "") != want { continue }
+            let channels = Lsl.channel_count(info)
+            if channels != 1 {
+                if !told[slot] { std.sys.Stdio.eprintln("VHI does not use $want: it has $channels channels, but needs 1") }
+                told[slot] = true
+                continue
+            }
             if best == 0 || Lsl.created_at(info) > Lsl.created_at(best) { best = info }
         }
         if best == 0 || ending(slots) { continue }
@@ -141,7 +148,8 @@ fn search(slots: Slots) -> bool needs { Lsl } {
 /// Opens every wanted stream that appears, until `slots.stop` is set, and closes them all then. So
 /// `stop` has to be set after the clock has ended. While a client is connected, no wait is longer
 /// than the shortest.
-pub fn searcher(slots: Slots) needs { Lsl, std.sys.Clock } {
+pub fn searcher(slots: Slots) needs { Lsl, std.sys.Clock, std.sys.Stdio } {
+    let told: [bool; 18] = [false; 18]
     let wait_s = SHORTEST_WAIT_S
     while !ending(slots) {
         let wanted = false
@@ -155,7 +163,7 @@ pub fn searcher(slots: Slots) needs { Lsl, std.sys.Clock } {
             }
             if inlet & 1 == 1 || inlet == 0 { wanted = true }
         }
-        let opened = wanted && search(slots)
+        let opened = wanted && search(slots, mut told)
         wait_s = if opened || lost || !wanted { SHORTEST_WAIT_S } else { wait_s }
         let from = std.sys.Clock.now()
         loop {
