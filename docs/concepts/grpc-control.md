@@ -10,7 +10,7 @@ VHI deliberately splits communication by the *kind* of data:
 
 | | **Continuous time-series** | **Discrete commands** |
 |---|---|---|
-| Examples | hand poses, model predictions | "play Fist", "freeze", "switch mode" |
+| Examples | hand poses, model predictions | "hold a fist", "repeat Index", "a recording starts" |
 | Transport | **LSL** | **gRPC** |
 | Why | one shared clock, lands in the recording, lossy-tolerant | typed contract, per-call ack/reject, knows if the peer is reachable |
 
@@ -21,14 +21,17 @@ what it is good at.
 
 ## The server
 
-`GrpcControlServer` is a Godot `Node` that owns a minimal Kestrel
-`WebApplication` hosting the **one** `VhiControl` service on that port —
-control and recording-session coordination alike. It:
+VHI answers gRPC itself, on `127.0.0.1:50051`, HTTP/2 without encryption, from the
+same computer only. One service, `RemoteControl`, carries both control and
+recording-session coordination.
 
-- starts in `_Ready()` on `127.0.0.1:<GrpcPort>` (default **50051**, HTTP/2
-  cleartext),
-- stops in `_ExitTree()`,
-- marshals every RPC onto Godot's main thread (see [Architecture](architecture.md)).
+The calls are answered between two turns of the 60 Hz
+[clock](architecture.md#three-tasks) that moves the hands, so an answer describes a
+hand that already moved. `SweepControl` is the one call that stays open: it is
+answered when the sweep is over, and the hands and outlets carry on meanwhile.
+
+If another program has the port, VHI says so and ends. So a second VHI can't be
+started by mistake.
 
 VHI is the **server**; MyoGestic is the **client**. The client opens unary
 calls; the return value *is* the acknowledgement.
@@ -120,7 +123,7 @@ count is not exactly 1 is logged as an error and its inlet is never opened. See
 
 ### Smoothing is three layers, not one
 
-`SetPresentation` (on `VhiControl`) configures VHI's own visual
+`SetPresentation` configures VHI's own visual
 blending. It is deliberately the *third* of three separate mechanisms, and treating
 any two as interchangeable is a bug:
 
@@ -139,11 +142,13 @@ make an unstable prediction stable. A build with blending on and no debounce sti
 jumps between states; it just does so smoothly, which is arguably worse because it
 looks deliberate. Blending is a target setting a client *writes* and never reads
 back — there is no field anywhere reporting whether it is on, precisely so nothing
-can be built on top of it.
+can be built on top of it. Somebody can also have turned it on in VHI's window, and VHI
+remembers that. A client that needs the hand to follow at once calls
+`SetPresentation(blend=False)`.
 
 ### Recording-session RPCs — coordination, not control
 
-Not control, and grouped apart within `VhiControl` on purpose. A standard discrete DOF
+Not control, and grouped apart within the service on purpose. A standard discrete DOF
 is a **held state**: an application asks for a grip and the hand holds a grip.
 Collecting regression training data wants the opposite — a control hand that keeps
 *moving*, so the recorded `VHI_Control` stream sweeps a continuous kinematic range for
@@ -189,7 +194,7 @@ what is arriving at the moment of the command.
     unconditionally, on every continuous stream. Nothing is left to negotiate, and
     nothing is left to misread — which is why `Declare` itself is gone too.
 
-`VhiControl`'s control-facing RPCs, at a glance:
+The control-facing RPCs, at a glance:
 
 | RPC | Purpose |
 |---|---|

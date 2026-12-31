@@ -1,6 +1,6 @@
 # Stream a custom pose
 
-By default the control hand plays *named* [movements](../concepts/movements.md).
+By default the control hand plays *built-in* [movements](../concepts/movements.md).
 When you need to drive it with an **arbitrary, runtime-generated** pose - a
 data glove, another model, a generated trajectory - publish the control-pose LSL
 streams and [the hand follows them](../concepts/control-hand-drivers.md).
@@ -9,8 +9,8 @@ streams and [the hand follows them](../concepts/control-hand-drivers.md).
 
 | You have… | Use… |
 |---|---|
-| a fixed set of gestures you can name | [a custom movement in the TOML config](add-a-custom-movement.md) |
-| continuous values for one or more DOFs, generated at runtime | **this** - the control-pose streams |
+| a gesture that is one of the 17 [built-in movements](../concepts/movements.md) | a [discrete control](../concepts/grpc-control.md), `vhi.control.gesture` |
+| any other pose, or values that change while the program runs | **this** - the control-pose streams |
 
 ## The shape: one stream per DOF
 
@@ -109,10 +109,9 @@ does not touch the predicted hand.
 
 ## Notes
 
-- **Keep pushing.** After five seconds of silence on a stream
-  (`ControlPoseStaleAfterSeconds`) VHI drops that inlet and looks for the name again.
+- **Keep pushing.** After five seconds of silence on a stream VHI drops that inlet and looks for the name again.
   When the *last* control-pose stream goes quiet the producer counts as gone: the hand
-  stops any running trajectory, clears every DOF to rest, and resumes its own movements.
+  clears every DOF to rest and resumes its own movements.
   Push at your loop rate even when the value has not changed.
 - **`0` rests a DOF; silence does not.** A DOF holds its last commanded value. Stopping
   one stream while the others keep going leaves that DOF exactly where it was.

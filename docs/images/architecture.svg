@@ -5,7 +5,7 @@
   <title id="vhi-arch-title">VHI architecture overview</title>
   <desc id="vhi-arch-desc">
     MyoGestic (Python) contains an Operator GUI and a Myocontrol model.
-    Virtual Hand Interface (Godot / C#) contains a Control hand and a Predicted hand.
+    Virtual Hand Interface contains a Control hand and a Predicted hand.
     The Operator GUI sends discrete commands to the Control hand over gRPC.
     The Myocontrol model publishes one LSL stream per DOF, named vhi.prediction.index and its siblings, to the Predicted hand at about 32 Hz.
     Virtual Hand Interface publishes VHI_Control and VHI_Predict back to MyoGestic over LSL at 60 Hz.
@@ -48,7 +48,7 @@
 
   <!-- VHI lane -->
   <rect class="lane" x="490" y="30" width="280" height="240" rx="12"/>
-  <text class="text-faint" x="510" y="56" font-size="13" letter-spacing="0.02em">Virtual Hand Interface (Godot / C#)</text>
+  <text class="text-faint" x="510" y="56" font-size="13" letter-spacing="0.02em">Virtual Hand Interface</text>
   <rect class="node" x="520" y="80" width="220" height="48" rx="8"/>
   <text class="text-strong" x="630" y="110" font-size="15" text-anchor="middle">Control hand</text>
   <rect class="node" x="520" y="190" width="220" height="48" rx="8"/>

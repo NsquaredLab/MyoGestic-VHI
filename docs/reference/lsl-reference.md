@@ -1,8 +1,8 @@
 # LSL streams
 
-Every LSL stream VHI consumes or publishes. All are managed by
-`LSLCommunicationController`; see [LSL streams (concept)](../concepts/lsl-streams.md)
-for the *why*.
+Every LSL stream VHI consumes or publishes. See
+[LSL streams (concept)](../concepts/lsl-streams.md) for the *why*, and for where VHI
+looks.
 
 **The two directions no longer share a shape**, so read the one you need:
 
@@ -51,10 +51,12 @@ the rest, and a name nobody publishes costs only an unresolved lookup.
 |---|---|
 | Channels | **1 × `float32`**, exactly. Any other width is refused outright — see below |
 | Rate | the producer's, per stream. MyoGestic's prediction loop is ~32 Hz; VHI imposes nothing |
-| Resolution | by **name** only; one liblsl resolve every ~5 s covers every stream still missing, so the resolve count does not grow with the number of DOFs |
+| Resolution | by **name** only. One search covers every stream still missing: every 5 s while a gRPC client is connected or streams come and go, otherwise up to 30 s apart |
+| Same name twice | VHI takes the one started last, but keeps one that it already receives |
+| Values | clamped to `[-1, 1]`. A sample that is not a finite number is skipped |
 | Type | **not checked.** A stream is *found* on its name alone; the type it advertises is informational |
-| Goes stale after | 5 s of silence (`PredictionStaleAfterSeconds` / `ControlPoseStaleAfterSeconds`). VHI drops that one inlet and looks for the name again, so the next producer of it is picked up |
-| Nominal rate | advertised by the producer, ignored by VHI. It applies what arrives and renders at its own physics tick |
+| Goes stale after | 5 s of silence. VHI drops that one inlet and looks for the name again, so the next producer of it is picked up |
+| Nominal rate | advertised by the producer, ignored by VHI. It applies what arrives, 60 times a second |
 
 ### A stream that is not one channel wide is never opened
 
@@ -93,46 +95,48 @@ Two consequences worth knowing:
   commands it again. If you want it back at rest, push a `0`; going silent is not the
   same statement.
 - **Going silent releases the *control* hand entirely.** When the *last* control-pose
-  stream goes quiet the hand is genuinely unclaimed: VHI stops any running recording
-  trajectory, clears the whole commanded pose to rest, and gives the hand back to its own
-  movements. It has to clear the pose and not just the rig — otherwise the next single
-  DOF to arrive would bring a departed producer's other eight values back with it.
+  stream goes quiet the hand is genuinely unclaimed: VHI clears the whole commanded pose
+  to rest and gives the hand back to its own movements. Otherwise the next single DOF to
+  arrive would bring a departed producer's other eight values back with it.
 
 ## Outlets - published by VHI
 
-Both outlets are created at startup and are **unchanged** by the per-DOF inbound shape:
-each publishes its hand's whole pose, all nine channels, every physics tick.
+Both outlets are there from the start, also while the window is covered or minimised.
+Each publishes its hand's whole pose, all nine channels, 60 times a second.
 
 ### `VHI_Control`
 
 | | |
 |---|---|
-| Name | `VHI_Control` (configurable: `ControlOutletName`) |
+| Name | `VHI_Control` |
 | Type | `MyoGestic_9DVector` |
 | Channels | 9 × `float32`, labelled (see layout below) |
 | Nominal rate | 60 Hz |
-| Source ID | `control_hand_002_standard` |
+| Source ID | `control_hand_003_standard` |
 | Carries | the **control** hand's current pose |
 
 ### `VHI_Predict`
 
 | | |
 |---|---|
-| Name | `VHI_Predict` (configurable: `PredictedOutletName`) |
+| Name | `VHI_Predict` |
 | Type | `MyoGestic_9DVector` |
 | Channels | 9 × `float32`, labelled |
 | Nominal rate | 60 Hz |
-| Source ID | `predicted_hand_001` |
+| Source ID | `predicted_hand_002` |
 | Carries | the **predicted** hand's current pose |
 
-Both outlets carry a `config_file` metadata entry pointing at the active
-[movements TOML](../concepts/movements.md), and a `pose_convention` entry — see
-[the sign convention](#one-sign-convention-in-both-directions).
+Both outlets carry these entries in their metadata:
+
+| Entry | Value | Means |
+|---|---|---|
+| `pose_convention` | `standard` | [the signs](#one-sign-convention-in-both-directions) |
+| `wrist_axes` | `anatomical` | the wrist moves as its controls are named. Missing before 3.0, when [two of its axes were swapped](../upgrading-to-v3.md) |
+| `config_file` | `built-in` | the [movements](../concepts/movements.md) are part of the program. Before 3.0, the path of the movement file |
 
 ## The nine DOFs
 
-**This table is the authoritative map.** It was read out of `Vhi.VhiControlService`'s own
-address tables and confirmed against recorded sessions. Do not restate it from memory —
+**This table is the authoritative map.** It was confirmed against recorded sessions. Do not restate it from memory —
 earlier descriptions put thumb *rotation* where thumb flexion is, and called channels 6-8
 a dead wrist when they are a live one.
 
@@ -144,14 +148,14 @@ inbound producer indexes.
 | Address suffix | # on the outlets | Outlet channel label | Bones |
 |---|---|---|---|
 | `thumb.flexion` | 0 | `ThumbFlexion` | 1/2/3, X axis |
-| `thumb.abduction` | 1 | `ThumbAbduction` | 1/2/3, Z axis. The distal bone's Z gain is `0`, so only two of the three move. |
+| `thumb.abduction` | 1 | `ThumbAbduction` | 1/2/3, Z axis. The distal bone's Z gain is `0`, so only two of the three move. Above 0 the metacarpal (`WaveBone_2`) also swings the thumb up to 45° out of the palm plane. |
 | `index` | 2 | `IndexFlexion` | 4, 5, 6 |
 | `middle` | 3 | `MiddleFlexion` | 7, 8, 9 |
 | `ring` | 4 | `RingFlexion` | 10, 11, 12 |
 | `little` | 5 | `PinkyFlexion` | 13, 14, 15 |
 | `wrist.flexion` | 6 | `WristFlexion` | bone 0, X axis |
-| `wrist.abduction` | 7 | `WristAbduction` | bone 0, Z axis |
-| `wrist.rotation` | 8 | `WristRotation` | bone 0, Y axis - pronation/supination, `±179°` |
+| `wrist.abduction` | 7 | `WristAbduction` | bone 0, Y axis - the hand tilts, `+1` towards the thumb by `20°` |
+| `wrist.rotation` | 8 | `WristRotation` | bone 0, Z axis - pronation/supination about the hand's long axis, `±179°`, `+1` is pronation |
 
 Prefix a suffix with `vhi.prediction.` for the predicted hand or `vhi.control.pose.` for
 the control hand. The two namespaces are deliberately separate: the prediction streams
@@ -166,15 +170,12 @@ to be the ground truth *for*.
     not the same as being unrenderable — do not read the corpus as evidence about the rig.
 
 !!! warning "Rotation is `±179°`, and the missing degree is deliberate"
-    `GetEuler` returns angles in `(-180°, +180°]`, so `-180` and `+180` are the same
-    orientation and the decode picks the positive one. At exactly `±180` the *pose* is
-    correct and the **read-back inverts**: a commanded `+1` comes back as `-1` on
-    `VHI_Predict` channel 8. One degree short removes the wrap entirely and the round-trip
-    is exact at every value.
+    `-180°` and `+180°` are the same orientation, so a hand at the one can't be told from a
+    hand at the other. One degree short keeps `-1` and `+1` apart.
 
     There is no forearm to carry the motion, so what turns is the hand about its own long
-    axis. Unlike flexion and abduction, both the range and the sign of this axis are
-    **chosen** — no movement in the library touches joint 0's Y. See `Vhi.StandardPose`.
+    axis. Unlike flexion and abduction, the range of this axis is **chosen**: no built-in
+    movement uses it.
 
 ### One sign convention, in both directions
 
@@ -189,9 +190,8 @@ wrong inverts every joint, so it is worth stating per direction:
 | `VHI_Predict` (outlet) | out of VHI | **Standard** — `+1` flexes. |
 
 The domain is `[-1, 1]` everywhere, `0` is rest, and VHI clamps to it. Both outlets
-advertise `pose_convention = "standard"` in their metadata, and the control outlet's
-`source_id` is `control_hand_002_standard`, so the two conventions are distinguishable on
-the wire rather than by remembering which release you are on.
+advertise `pose_convention = "standard"` in their metadata, so the two conventions are
+distinguishable on the wire rather than by remembering which release you are on.
 
 ### The control-pose streams are standard, always
 
@@ -199,8 +199,8 @@ The prediction side had its convention *changed* in 2.0. The control-pose side u
 handled differently again: its convention was chosen by the client through a field on a
 `Declare` handshake, defaulting to the old rig units. Both the field and the
 handshake are gone. There is one encoding now — standard, unconditionally, on every
-inbound stream — and VHI multiplies into rig degrees internally by
-`Vhi.StandardPose.AtPlusOne`, so a producer never chooses a convention. It only chooses
+inbound stream — and VHI turns it into degrees itself, so a producer never chooses a
+convention. It only chooses
 whether to publish.
 
 ### Publishing is the whole request
@@ -213,7 +213,8 @@ them is delivering:
 |---|---|
 | Publish nothing (the default) | The control hand runs its own movement state machine — named movements from discrete DOFs, a recording trajectory, or the keyboard. |
 | Publish *any* `vhi.control.pose.*` stream | The control hand renders each sample as a standard value on that DOF, and keeps doing so while samples keep arriving. The DOFs you do not publish hold where they are. |
-| Stop publishing all of them | Five seconds (`ControlPoseStaleAfterSeconds`) after the last sample on the last live stream, the hand stops any running trajectory, returns to rest, and resumes its movement state machine. VHI drops the inlets and re-resolves by name, so the next producer of each is picked up. |
+| Start while a recording trajectory runs | The stream takes the hand and the trajectory ends. |
+| Stop publishing all of them | Five seconds after the last sample on the last live stream, the hand returns to rest and resumes its movement state machine. VHI drops the inlets and re-resolves by name, so the next producer of each is picked up. |
 
 Three things worth knowing:
 
@@ -277,10 +278,8 @@ two: they may run at different rates, and they may live in different processes.
 
 `0.0` is rest, which is why the example starts there. `+1.0` is **standard** — the
 direction the DOF's name denotes — so `1.0` on `vhi.prediction.index` flexes the index
-and `-1.0` extends it. What "flexes" means is not a matter of taste here:
-`Vhi.StandardPose.AtPlusOne` is the one place that rule lives, in rig-native degrees, and
-`tests/test_v2_contract.py` checks the rendered degrees against the movement library
-rather than against a table of its own.
+and `-1.0` extends it. `AT_PLUS_ONE` in `blood/rig.blood` is the one place that says how
+many degrees that is, and `tests/test_v2_contract.py` checks what the hand shows.
 
 A whole fist, across the nine addresses in the order of the table above, is
 `[1, -1, 1, 1, 1, 1, 0, 0, 0]` — five flexions and an *ad*ducted thumb, since abduction

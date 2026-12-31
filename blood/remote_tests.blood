@@ -1,0 +1,49 @@
+namespace vhi
+
+const PATH: str = "/myogestic.remote.RemoteControl/SetControl"
+
+fn request(encoding: str, move body: Vec<u8>) -> http.H2Message {
+    http.H2Message {
+        headers: [
+            http.H2Field.new(":method", "POST"), http.H2Field.new(":scheme", "http"), http.H2Field.new(":path", PATH),
+            http.H2Field.new("te", "trailers"), http.H2Field.new("content-type", "application/grpc"),
+            http.H2Field.new("grpc-encoding", encoding), http.H2Field.new("grpc-timeout", "2S"),
+        ]
+        body: move body
+    }
+}
+
+fn framed(payload: [u8], encoding: grpc.Compression) -> Vec<u8> fails { grpc.Status } {
+    grpc.frame_message(payload, encoding, grpc.EnvelopeLimits.default())?
+}
+
+fn refused(move m: http.H2Message) -> Option<grpc.Code> {
+    match try decode(m, 0) { .Ok(_) => .None, .Err(s) => .Some(s.code) }
+}
+
+test "a request is one message, plain or gzip" {
+    let plain = decode(request("identity", framed([1, 2, 3], .Identity)?), 1_000)?
+    assert plain.path == PATH
+    assert plain.body == [1, 2, 3]
+    assert plain.due == 2_000_001_000
+    assert decode(request("gzip", framed([7u8; 500], .Gzip)?), 0)?.body == [7u8; 500]
+    assert decode(request("identity", framed([], .Identity)?), 0)?.body.len() == 0
+}
+
+test "no message, two messages and a cut-off one are refused" {
+    assert refused(request("identity", [])) is .Some(_)
+    let two = framed([1], .Identity)?
+    let more = framed([2], .Identity)?
+    for b in more { two.push(b) }
+    assert refused(request("identity", move two)) is .Some(_)
+    let cut = framed([1, 2, 3], .Identity)?
+    let _ = cut.pop()?
+    assert refused(request("identity", move cut)) is .Some(_)
+}
+
+test "a message above 64 KiB is refused" {
+    let big: [u8; 65537] = [0; 65537]
+    assert refused(request("identity", framed(big, .Identity)?)) is .Some(.ResourceExhausted)
+    let fits: [u8; 65536] = [0; 65536]
+    assert refused(request("identity", framed(fits, .Identity)?)) is .None
+}

@@ -12,7 +12,6 @@ theme:
   logo: images/vhi-icon.png
   favicon: images/vhi-icon.png
   features:
-    - navigation.instant
     - navigation.tracking
     - navigation.tabs
     - navigation.tabs.sticky
@@ -44,6 +43,9 @@ theme:
     code: JetBrains Mono
   icon:
     repo: fontawesome/brands/github
+
+validation:
+  anchors: warn
 
 plugins:
   - search
@@ -83,7 +85,9 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Overview: overview.md
   - Getting Started: getting-started.md
+  - Upgrading to 3.0: upgrading-to-v3.md
   - Upgrading to 2.0: upgrading-to-v2.md
   - Concepts:
       - concepts/index.md
@@ -97,13 +101,11 @@ nav:
       - how-to/index.md
       - Drive VHI from MyoGestic: how-to/drive-from-myogestic.md
       - Stream a custom pose: how-to/stream-a-custom-pose.md
-      - Add a custom movement: how-to/add-a-custom-movement.md
-      - Build and export: how-to/build-and-export.md
+      - Build: how-to/build-and-export.md
   - Reference:
       - reference/index.md
       - Every signal in and out: reference/signals.md
       - gRPC API: reference/grpc-api.md
       - LSL streams: reference/lsl-reference.md
       - Configuration: reference/configuration.md
-      - C# API: reference/api/index.md
   - Troubleshooting: troubleshooting.md

@@ -1,36 +1,24 @@
-"""Bring a live VHI up and hand the tests a gRPC stub for the one control service.
-
-The other files in this directory are interactive LSL monitors you run by hand.
-``test_v2_contract.py`` is different: it is an automated check of what the rig
-actually does, so it needs a running VHI and generated Python stubs.
-
-Both are produced here rather than committed:
+"""Bring a VHI up and hand the tests a gRPC stub for its control service.
 
 - The stubs come from ``proto/remote_control.proto`` via ``grpcio-tools`` into a
   temp directory. Generating them at session start means the test can never drift
-  from the contract — a proto edit is picked up on the next run instead of silently
-  testing a stale copy.
-- VHI is launched from source with the Godot .NET binary, so the test exercises the
-  C# in ``src/`` rather than whatever release happens to be installed.
+  from the contract.
+- VHI is the program built from ``blood/``: ``blood/build/vhi``, or the one that
+  ``$VHI_BIN`` names. Each test file gets a fresh one.
 
-**Skip versus fail.** Missing *prerequisites* skip: no ``grpcio-tools``, no Godot
-binary. Anything else fails. In particular, if Godot is present and the server does
-not come up, that is a failure and not a skip — a suite that skips on breakage
-reports green for a regression, which is worse than having no suite.
+A program that is already running is never used: someone may be recording with it.
+A program that does not come up is a failure and not a skip.
 
 Run it::
 
-    uv run --group test pytest tests/test_v2_contract.py -v
-
-Set ``GODOT_BIN`` if your Godot .NET binary is not at the default macOS location.
-An already-running VHI on the port is reused, so a manual session can be tested too.
+    cd blood && blood build -o build/vhi && cd ..
+    uv run --group test pytest tests -v
 """
 
 from __future__ import annotations
 
 import os
 import pathlib
-import shutil
 import socket
 import subprocess
 import sys
@@ -40,24 +28,19 @@ import time
 import pytest
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
+
+# Before anything loads liblsl, which reads its config once. VHI looks for streams on this
+# machine only and ignores an inherited $LSLAPICFG, so the tests have to resolve the same
+# way to see VHI's outlets, and the VHI launched below must not pick up a Connection
+# setting saved on this machine.
+os.environ["LSLAPICFG"] = os.environ["VHI_LSLAPICFG"] = str(REPO / "tests" / "lsl_api.cfg")
+# The settings that someone chose in the window are kept in one of these, and stay out of the tests.
+os.environ["XDG_CONFIG_HOME"] = os.environ["APPDATA"] = tempfile.mkdtemp(prefix="vhi-config-")
 PROTO = REPO / "proto" / "remote_control.proto"
 GRPC_PORT = 50051
-#: Generous: Godot has to boot, load the scene, map bones and start Kestrel.
-STARTUP_TIMEOUT_S = 90.0
-
-_DEFAULT_GODOT = [
-    "/Applications/Godot.app/Contents/MacOS/Godot",
-    "/Applications/Godot_mono.app/Contents/MacOS/Godot",
-]
-
-
-def _godot_binary() -> str | None:
-    """A Godot binary that can run C#, or None."""
-    candidates = [os.environ.get("GODOT_BIN"), *_DEFAULT_GODOT]
-    for candidate in candidates:
-        if candidate and pathlib.Path(candidate).exists():
-            return candidate
-    return shutil.which("godot") or shutil.which("godot4")
+STARTUP_TIMEOUT_S = 15.0
+PROGRAM = "vhi.exe" if sys.platform == "win32" else "vhi"
+VHI_BIN = pathlib.Path(os.environ.get("VHI_BIN") or REPO / "blood" / "build" / PROGRAM).resolve()
 
 
 def _port_open(port: int = GRPC_PORT) -> bool:
@@ -93,55 +76,77 @@ def v2_pb2():
     return pb2, pb2_grpc
 
 
-@pytest.fixture(scope="session")
-def vhi_process():
-    """A running VHI. Reuses one already on the port, else launches from source."""
+def start_vhi(*args: str, binary: pathlib.Path = VHI_BIN, env: dict | None = None):
+    """Start a VHI, wait until it serves gRPC, and return the process. Its output is in `.log`."""
+    if not binary.exists():
+        pytest.fail("build it first: cd blood && blood build -o build/vhi")
     if _port_open():
-        print(f"\n[conftest] reusing the VHI already listening on {GRPC_PORT}")
-        yield None
-        return
-
-    godot = _godot_binary()
-    if godot is None:
-        pytest.skip(
-            "no Godot .NET binary found — set GODOT_BIN to one that can run C# "
-            "(the plain build cannot)"
-        )
-
+        pytest.exit(f"port {GRPC_PORT} is taken, maybe by a VHI someone is using")
     log = pathlib.Path(tempfile.mkdtemp(prefix="vhi-run-")) / "vhi.log"
     with log.open("w") as handle:
         proc = subprocess.Popen(
-            [godot, "--path", str(REPO)],
-            stdout=handle,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
+            [str(binary), *args], stdout=handle, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, env=env,
         )
-
+    proc.log = log
     deadline = time.monotonic() + STARTUP_TIMEOUT_S
-    while time.monotonic() < deadline:
-        if _port_open():
-            break
+    while not _port_open():
         if proc.poll() is not None:
-            pytest.fail(
-                f"VHI exited with code {proc.returncode} before serving gRPC.\n"
-                f"{log.read_text()[-3000:]}"
-            )
-        time.sleep(0.5)
-    else:
+            pytest.fail(f"VHI exited with code {proc.returncode}:\n{log.read_text()[-3000:]}")
+        if time.monotonic() > deadline:
+            proc.kill()
+            pytest.fail(f"VHI did not serve gRPC in {STARTUP_TIMEOUT_S:.0f} s:\n{log.read_text()[-3000:]}")
+        time.sleep(0.05)
+    return proc
+
+
+def window_of(proc, do: str) -> None:
+    """On the Mac: "hidden", "minimised", "open" or "closed" for the program's window."""
+    assert proc.poll() is None, f"VHI has ended with code {proc.returncode}: was it closed during the test?"
+    act = {
+        "hidden": "set visible to false",
+        "minimised": 'set value of attribute "AXMinimized" of window 1 to true',
+        "open": 'set visible to true\nset value of attribute "AXMinimized" of window 1 to false',
+        "closed": 'click (first button of window 1 whose subrole is "AXCloseButton")',
+    }[do]
+    script = f'tell application "System Events" to tell (first process whose unix id is {proc.pid})\n{act}\nend tell'
+    done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=20)
+    assert done.returncode == 0, done.stderr
+    time.sleep(1.0)
+
+
+def end_vhi(proc) -> None:
+    """End a VHI whatever state it is in, and wait until its port is free."""
+    if proc.poll() is None:
         proc.kill()
-        # Deliberately a failure, not a skip: Godot was present and VHI did not
-        # come up, which is exactly the regression this suite exists to catch.
-        pytest.fail(
-            f"VHI did not serve gRPC within {STARTUP_TIMEOUT_S:.0f}s. Has the C# been "
-            f"built (`dotnet build VHI_godot.csproj`)?\n{log.read_text()[-3000:]}"
-        )
-
-    yield proc
-    proc.kill()
     proc.wait(timeout=30)
+    while _port_open():
+        time.sleep(0.05)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
+def launch():
+    """`start_vhi`, with every program it started ended after the test."""
+    started = []
+
+    def start(*args, **kwargs):
+        started.append(start_vhi(*args, **kwargs))
+        return started[-1]
+
+    yield start
+    for proc in started:
+        end_vhi(proc)
+
+
+@pytest.fixture(scope="module")
+def vhi_process():
+    """A VHI of this test file's own."""
+    proc = start_vhi()
+    yield proc
+    end_vhi(proc)
+
+
+@pytest.fixture(scope="module")
 def v2(v2_pb2, vhi_process):
     """A v2 stub on a live VHI, plus the generated message module."""
     import grpc
@@ -150,8 +155,6 @@ def v2(v2_pb2, vhi_process):
     channel = grpc.insecure_channel(f"127.0.0.1:{GRPC_PORT}")
     stub = pb2_grpc.RemoteControlStub(channel)
 
-    # The port opens before the scene finishes wiring, so wait for a real answer
-    # rather than for the socket.
     deadline = time.monotonic() + 30.0
     last: Exception | None = None
     while time.monotonic() < deadline:
@@ -168,7 +171,7 @@ def v2(v2_pb2, vhi_process):
     channel.close()
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def movements(v2):
     """The movement names this build offers, discovered rather than assumed."""
     stub, pb2 = v2

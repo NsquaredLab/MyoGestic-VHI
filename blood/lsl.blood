@@ -1,0 +1,251 @@
+/// Pose streams in and the poses of both hands out, over liblsl.
+namespace vhi
+
+/// Without a sample for this long, 5 s, a stream is lost.
+const STALE_AFTER: u64 = 5_000_000_000
+const SHORTEST_WAIT_S: f32 = 5.0
+const LONGEST_WAIT_S: f32 = 30.0
+/// Streams that one search can list.
+const FOUND: u64 = 1024
+
+shareable extern service Lsl {
+    fn create_info(name: std.ffi.CStr, kind: std.ffi.CStr, channels: i32, hz: f64, format: i32, source: std.ffi.CStr) -> u64 = "lsl_create_streaminfo"
+    fn destroy_info(info: u64) = "lsl_destroy_streaminfo"
+    fn name(info: u64) -> std.ffi.CStr = "lsl_get_name"
+    fn channel_count(info: u64) -> i32 = "lsl_get_channel_count"
+    fn created_at(info: u64) -> f64 = "lsl_get_created_at"
+    fn desc(info: u64) -> u64 = "lsl_get_desc"
+    fn append(node: u64, name: std.ffi.CStr) -> u64 = "lsl_append_child"
+    fn append_value(node: u64, name: std.ffi.CStr, value: std.ffi.CStr) -> u64 = "lsl_append_child_value"
+    fn resolve_all(@ptr mut into: [u64], room: u32, wait_s: f64) -> i32 = "lsl_resolve_all"
+    fn create_outlet(info: u64, chunk: i32, buffered_s: i32) -> u64 = "lsl_create_outlet"
+    fn destroy_outlet(outlet: u64) = "lsl_destroy_outlet"
+    fn push(outlet: u64, @ptr sample: [f32]) -> i32 = "lsl_push_sample_f"
+    fn create_inlet(info: u64, buffered_s: i32, chunk: i32, recover: i32) -> u64 = "lsl_create_inlet"
+    fn destroy_inlet(inlet: u64) = "lsl_destroy_inlet"
+    fn open(inlet: u64, wait_s: f64, mut error: i32) = "lsl_open_stream"
+    fn pull(inlet: u64, @ptr mut into: [f32], room: i32, wait_s: f64, mut error: i32) -> f64 = "lsl_pull_sample_f"
+}
+
+extern service CEnv {
+    @target(os = "linux", os = "macos")
+    fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, overwrite: i32) -> i32 = "setenv"
+    @target(os: "windows")
+    fn putenv(name: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "_putenv_s"
+}
+
+fn set_env(name: std.ffi.CStr, value: std.ffi.CStr) -> bool needs { CEnv } {
+    let error = if std.os.target() is .Windows { CEnv.putenv(name, value) } else { CEnv.setenv(name, value, 1) }
+    error == 0
+}
+
+/// liblsl's settings: look for streams at `peer` only, never on the network.
+///
+/// By itself liblsl sends every search out over every network interface. On Macs with a VPN that
+/// has crashed the whole computer. `KnownPeers` is needed on this computer too: without it,
+/// liblsl finds only one of its streams. `Interfaces` too: liblsl lists the network adapters once,
+/// and when one of them is gone later, every search fails, also on this computer.
+pub fn settings(peer: str) -> str fails { std.Malformed } {
+    if peer.len() == 0 { fail std.Malformed { at: 0 } }
+    for i in 0..peer.len() {
+        let b = peer.byte(i)
+        if !(std.text.is_ascii_alnum(b) || b == '.' || b == '-') { fail std.Malformed { at: i } }
+    }
+    "[ports]\nIPv6 = disable\n\n[multicast]\nResolveScope = machine\nInterfaces = {127.0.0.1}\n\n[lab]\nKnownPeers = {$peer}\n"
+}
+
+/// Has to run before anything else uses liblsl, which reads its settings once. Returns the file
+/// this program wrote, or `.None` when `$VHI_LSLAPICFG` names another one.
+///
+/// `$LSLAPICFG` from outside is ignored: MyoGestic sets it for itself, to a file without the
+/// limits above, and a program that it starts inherits it.
+pub fn use_settings(peer: str) -> Option<str> needs { CEnv, std.mem.Arena, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.Malformed, std.sys.IoError } {
+    let ours = settings(peer)?
+    let given = std.sys.Env.var("VHI_LSLAPICFG") ?? ""
+    let path = given.clone()
+    // liblsl would go on with its own settings without a word, and search the whole network.
+    if given.len() > 0 && std.sys.Fs.read(given)?.len() == 0 { fail std.sys.IoError { kind: .Other { code: 0 }, path: move given } }
+    if given.len() == 0 {
+        let dir = std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("TEMP") ?? "/tmp"
+        path = "$dir/vhi-${std.sys.Process.pid()}-lsl_api.cfg"
+        std.sys.write_text(path, ours)?
+    }
+    if !set_env(c"LSLAPICFG", std.ffi.CStr.from_str(path)?) { fail std.sys.IoError { kind: .Other { code: 0 }, path: move path } }
+    if given.len() == 0 { .Some(path) } else { .None }
+}
+
+pub fn next_wait(last_s: f32, found: bool) -> f32 {
+    if found { SHORTEST_WAIT_S } else { std.num.min<f32>(last_s * 2.0, LONGEST_WAIT_S) }
+}
+
+/// What the clock and the search share. Each inlet is 0 while its stream is wanted, then the
+/// inlet's address, which only the clock uses, and with its lowest bit set when the clock is done
+/// with it. The search closes it then and sets 0.
+pub struct Slots {
+    inlets: Vec<std.sync.Atomic<u64>>
+    /// A gRPC client is connected, so streams are likely to appear.
+    client: std.sync.Atomic<bool>
+    stop: std.sync.Atomic<bool>
+}
+
+pub fn Slots.new() -> Slots {
+    let inlets: Vec<std.sync.Atomic<u64>> = []
+    for _ in 0..18u64 { inlets.push(std.sync.Atomic.new<u64>(0)) }
+    Slots { inlets: move inlets, client: std.sync.Atomic.new<bool>(false), stop: std.sync.Atomic.new<bool>(false) }
+}
+
+fn address(slot: u64) -> str {
+    if slot < 9 { "vhi.prediction.${DOFS[slot].name}" } else { "vhi.control.pose.${DOFS[slot - 9].name}" }
+}
+
+fn ending(slots: Slots) -> bool { std.sync.Atomic.load(slots.stop, .Acquire) }
+
+fn client(slots: Slots) -> bool { std.sync.Atomic.load(slots.client, .Acquire) }
+
+/// Opens the stream that `info` describes. 0 if it doesn't answer.
+fn open_inlet(info: u64) -> u64 needs { Lsl } {
+    // One second of samples, and no recovery: that would search the network for the stream again.
+    let inlet = Lsl.create_inlet(info, 1, 0, 0)
+    if inlet == 0 { return 0 }
+    let error = 0i32
+    Lsl.open(inlet, 2.0, mut error)
+    if error != 0 { Lsl.destroy_inlet(inlet); return 0 }
+    inlet
+}
+
+/// One search for all streams that are wanted. Returns whether it opened one.
+fn search(slots: Slots) -> bool needs { Lsl } {
+    let found: Vec<u64> = Vec.filled(FOUND, 0)
+    let n = std.num.max<i32>(Lsl.resolve_all(mut found, FOUND.to_u32(), 1.0), 0).to_u64()
+    let opened = false
+    for slot in 0..18u64 {
+        if std.sync.Atomic.load(slots.inlets[slot], .Acquire) != 0 { continue }
+        let want = address(slot)
+        // The newest of equal streams: an app that was stopped can leave its own behind.
+        let best = 0u64
+        for info in found.view_of()[0..n] {
+            if (Lsl.name(info).to_str() ?? "") != want || Lsl.channel_count(info) != 1 { continue }
+            if best == 0 || Lsl.created_at(info) > Lsl.created_at(best) { best = info }
+        }
+        if best == 0 || ending(slots) { continue }
+        let inlet = open_inlet(best)
+        if inlet != 0 {
+            std.sync.Atomic.store(slots.inlets[slot], inlet, .Release)
+            opened = true
+        }
+    }
+    for i in 0..n { Lsl.destroy_info(found[i]) }
+    opened
+}
+
+/// Opens every wanted stream that appears, until `slots.stop` is set, and closes them all then. So
+/// `stop` has to be set after the clock has ended. While a client is connected, no wait is longer
+/// than the shortest.
+pub fn searcher(slots: Slots) needs { Lsl, std.sys.Clock } {
+    let wait_s = SHORTEST_WAIT_S
+    while !ending(slots) {
+        let wanted = false
+        let lost = false
+        for i in 0..18u64 {
+            let inlet = std.sync.Atomic.load(slots.inlets[i], .Acquire)
+            if inlet & 1 == 1 {
+                Lsl.destroy_inlet(inlet - 1)
+                std.sync.Atomic.store(slots.inlets[i], 0, .Release)
+                lost = true
+            }
+            if inlet & 1 == 1 || inlet == 0 { wanted = true }
+        }
+        let opened = wanted && search(slots)
+        wait_s = if opened || lost || !wanted { SHORTEST_WAIT_S } else { wait_s }
+        let from = std.sys.Clock.now()
+        loop {
+            let most_s = if client(slots) { SHORTEST_WAIT_S } else { wait_s }
+            if ending(slots) || std.sys.Clock.now() - from >= (most_s * 1.0e9).to_u64() { break }
+            std.sys.Clock.sleep(std.time.millis(200))
+        }
+        wait_s = next_wait(wait_s, opened || lost || !wanted || client(slots))
+    }
+    for i in 0..18u64 {
+        let inlet = std.sync.Atomic.load(slots.inlets[i], .Acquire)
+        if inlet != 0 { Lsl.destroy_inlet(inlet - (inlet & 1)) }
+    }
+}
+
+/// How the clock sees one inlet.
+@derive(Copy) struct Feed { inlet: u64, since: u64, last: u64 }
+
+pub struct Streams { control: u64, predicted: u64, feeds: [Feed; 18] }
+
+fn open_outlet(name: std.ffi.CStr, source: std.ffi.CStr) -> u64 needs { Lsl } {
+    let info = Lsl.create_info(name, c"MyoGestic_9DVector", 9, 60.0, 1, source)
+    let desc = Lsl.desc(info)
+    let channels = Lsl.append(desc, c"channels")
+    for label in [c"ThumbFlexion", c"ThumbAbduction", c"IndexFlexion", c"MiddleFlexion", c"RingFlexion", c"PinkyFlexion", c"WristFlexion", c"WristAbduction", c"WristRotation"] {
+        let _ = Lsl.append_value(Lsl.append(channels, c"channel"), c"label", label)
+    }
+    let _ = Lsl.append_value(desc, c"config_file", c"built-in")
+    let _ = Lsl.append_value(desc, c"pose_convention", c"standard")
+    let _ = Lsl.append_value(desc, c"wrist_axes", c"anatomical")
+    let outlet = Lsl.create_outlet(info, 0, 360)
+    Lsl.destroy_info(info)
+    outlet
+}
+
+pub fn Streams.open() -> Streams needs { Lsl, std.sys.Stdio } fails { std.NotFound } {
+    let control = open_outlet(c"VHI_Control", c"control_hand_003_standard")
+    let predicted = open_outlet(c"VHI_Predict", c"predicted_hand_002")
+    if control == 0 || predicted == 0 {
+        let what = if control == 0 { "VHI_Control" } else { "VHI_Predict" }
+        std.sys.Stdio.eprintln("$what can't be published. Are too many LSL streams open?")
+        for o in [control, predicted] { if o != 0 { Lsl.destroy_outlet(o) } }
+        fail std.NotFound {}
+    }
+    Streams {
+        control
+        predicted
+        feeds: [Feed { inlet: 0, since: 0, last: 0 }; 18]
+    }
+}
+
+/// The newest value of each stream, 0-8 for the predicted hand and 9-17 for the control hand, and
+/// `.None` where nothing new came.
+pub fn Streams.read(mut s: Streams, slots: Slots, now: u64) -> [Option<f32>; 18] needs { Lsl } {
+    let got: [Option<f32>; 18] = [.None; 18]
+    for i in 0..18u64 {
+        let inlet = std.sync.Atomic.load(slots.inlets[i], .Acquire)
+        if inlet == 0 || inlet & 1 == 1 { s.feeds[i].inlet = 0; continue }
+        // A new inlet starts anew: it must not count as live because the one before it did.
+        if s.feeds[i].inlet != inlet { s.feeds[i] = Feed { inlet, since: now, last: 0 } }
+        for _ in 0..256u64 {
+            let sample: [f32; 1] = [0.0]
+            let error = 0i32
+            if Lsl.pull(inlet, mut sample, 1, 0.0, mut error) == 0.0 || error != 0 { break }
+            s.feeds[i].last = now
+            if std.f32.is_finite(sample[0]) { got[i] = .Some(sample[0]) }
+        }
+        if now - std.num.max<u64>(s.feeds[i].since, s.feeds[i].last) >= STALE_AFTER {
+            s.feeds[i].inlet = 0
+            std.sync.Atomic.store(slots.inlets[i], inlet + 1, .Release)
+        }
+    }
+    got
+}
+
+/// Whether one of the nine streams from `first` on delivers: 0 for the predicted hand, 9 for the
+/// control hand.
+pub fn Streams.live(s: Streams, first: u64, now: u64) -> bool {
+    for i in first..first + 9 {
+        if s.feeds[i].inlet != 0 && s.feeds[i].last != 0 && now - s.feeds[i].last < STALE_AFTER { return true }
+    }
+    false
+}
+
+pub fn Streams.push(s: Streams, control: [f32; 9], predicted: [f32; 9]) needs { Lsl } {
+    let _ = Lsl.push(s.control, control)
+    let _ = Lsl.push(s.predicted, predicted)
+}
+
+pub fn Streams.close(s: Streams) needs { Lsl } {
+    Lsl.destroy_outlet(s.control)
+    Lsl.destroy_outlet(s.predicted)
+}

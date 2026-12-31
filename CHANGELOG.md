@@ -5,7 +5,68 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.0.0] - 2026-12-31
+
+**Don't mix wrist recordings or models from before and after 3.0:** the wrist now moves around the right axes.
+
+**VHI is a new, small program, written in [Blood](https://github.com/anomalyco/blood) instead of Godot and C#.** Streams,
+gRPC calls and values are those of 2.1, and MyoGestic drives it unchanged.
+[Upgrading to VHI 3.0](https://nsquaredlab.github.io/MyoGestic-VHI/upgrading-to-v3/) has the details.
+
+### Breaking
+
+- **The wrist moves around the right axes, so wrist recordings and models from before and after must not be mixed.** Up
+  to 2.1, abduction rolled the hand and rotation turned it like the hand of a clock. Now abduction tilts it towards the
+  thumb, and rotation turns it about its long axis. The numbers in the stream are the same, but the participant copied
+  another movement. Wrist flexion and the fingers are unchanged. MyoGestic doesn't save which VHI made a recording:
+  write the version down with every wrist session.
+- **The outlets have new source names**, `control_hand_003_standard` and `predicted_hand_002`, and a new metadata entry
+  `wrist_axes = anatomical`, so that recordings can be told apart. `config_file` says `built-in`.
+- **No movement file.** `movements.toml` is not read any more, the 17 movements are built in. For other poses, publish
+  `vhi.control.pose.*` streams. `PrecisionSphere`, `RockNRoll`, `Hook`, `PeaceSign`, `Pistol` and `ExtendedHand` are gone.
+- **No Android app.**
+- **Starting from the source folder through `GODOT_BIN` is over.** `VHI_PATH` names the folder with the unpacked program.
+- It needs macOS 14.4 or newer, or on Linux a system as new as Ubuntu 24.04.
+- **On Linux the screen is not kept on** while VHI runs. On a Mac and on Windows it still is.
+
+### Added
+
+- **The window says what to do:** the movement's name, what to do now, and a bar with the closing, holding, opening and
+  resting to come. The predicted hand is faded while no prediction arrives. B switches between a blue and a dark
+  background.
+- **VHI remembers its settings.** The panel, now opened with S, has the speed, hold and rest times of the control hand
+  and the smoothing of the predicted one. As before, a recording that comes without times of its own uses these.
+  Smoothing is set as a delay: 0.2 s is the speed 5 of before. While smoothing is on, the window says so, because
+  `VHI_Predict` then carries the smoothed values.
+- **`--peer COMPUTER`** takes the streams of another computer.
+- A logo and icon of its own. On Linux, `add-to-menu.sh` puts it into the applications menu.
+
+### Changed
+
+- **Smaller and lighter.** On a Mac, still hands take 1 % of a processor core and 51 MB of memory, and hands that
+  follow 32 poses a second 8 % and 170 MB. For 2.1.0 it was 19 % and 817 MB, and 29 % and 830 MB. The download is 2
+  to 6 MB instead of 160 MB.
+- **VHI looks for streams on its own computer only.** Searching the network over Wi-Fi has crashed Macs in our lab.
+- **`$LSLAPICFG` no longer reaches VHI's liblsl; `$VHI_LSLAPICFG` does.** MyoGestic sets `LSLAPICFG` for itself, and VHI
+  inherited it when MyoGestic started it. VHI ends with an error if the file is missing or empty.
+- **While a gRPC client is connected, VHI looks for missing streams every 5 s** instead of up to every 30 s.
+- **When VHI finds two streams with the same name, it takes the one started last.** A program that was stopped can leave
+  its stream behind for a while. A stream that VHI already receives stays until it is silent for 5 s.
+- **Thumb flexion also turns the thumb towards the fingers**, up to 40° at `+1`, so the tip can reach between index and
+  middle finger for a three-finger pinch. Published values don't change.
+
+### Fixed
+
+- **Thumb abduction can be seen.** It only rolled the thumb about its own length. Above 0 it now also turns the
+  metacarpal, up to 45° out of the palm. Published values don't change.
+- **Unplugging a network adapter no longer stops VHI from finding streams.** liblsl lists the adapters once, and when one
+  was gone, every later search failed until VHI was started again.
+- **`SweepControl` takes as long as asked.** It took up to one and a half times as long, so MyoGestic gave up on long ones.
+  With smoothing on, it now measures the whole turn and not only how far the hand got.
+- **A pose stream that takes over the control hand ends a running recording trajectory at once**, and
+  `GetRecordingSessionState` says so.
+- **The keys work again after MyoGestic ended in the middle of a recording.**
+- **A second VHI says that the port is taken and ends**, instead of running without gRPC.
 
 ## [2.1.0] - 2026-09-12
 

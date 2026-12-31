@@ -1,0 +1,338 @@
+namespace vhi
+
+fn run(mut c: ControlHand, seconds: f32, live: bool) {
+    for _ in 0..(seconds * 10.0 + 0.5).to_u64() { c.step(0.1, live) }
+}
+
+fn shows(c: ControlHand, p: [f32; 9]) -> bool { near(published(c.pose()), p) }
+
+const FIST: [f32; 9] = [1.0, -1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+
+test "a movement closes, holds, opens and rests" {
+    let c = ControlHand.new()
+    assert c.state() == "waiting"
+    c.key(.Right)
+    c.key(.Right)
+    assert MOVEMENTS[c.pick].name == "Index"
+    c.key(.Down)
+    run(mut c, 1.0, false)
+    assert c.state() == "closing"
+    assert std.f32.abs(published(c.pose())[2] - 0.707) < 0.01
+    run(mut c, 1.5, false)
+    assert c.state() == "holding"
+    assert shows(c, one(2, 1.0))
+    run(mut c, 1.5, false)
+    assert c.state() == "opening"
+    assert std.f32.abs(published(c.pose())[2] - 0.707) < 0.01
+    run(mut c, 1.5, false)
+    assert c.state() == "resting"
+    assert shows(c, [0.0; 9])
+    run(mut c, 1.0, false)
+    assert c.state() == "closing"
+}
+
+test "a held state jumps to its end pose" {
+    let c = ControlHand.new()
+    assert c.set_movement("Fist", false)
+    assert c.state() == "frozen"
+    assert shows(c, FIST)
+    run(mut c, 3.0, false)
+    assert shows(c, FIST)
+}
+
+test "an unknown movement changes nothing" {
+    let c = ControlHand.new()
+    assert c.set_movement("Fist", false)
+    assert !c.set_movement("Fits", false)
+    assert !c.start_trajectory("Fits", 1.0, 0.0, 0.0)
+    assert c.trajectory == ""
+    assert shows(c, FIST)
+}
+
+test "space freezes where the hand is, and again returns to rest" {
+    let c = ControlHand.new()
+    c.pick = 2
+    c.key(.Down)
+    run(mut c, 1.0, false)
+    c.key(.Space)
+    run(mut c, 5.0, false)
+    assert c.state() == "frozen"
+    assert std.f32.abs(published(c.pose())[2] - 0.707) < 0.01
+    c.key(.Space)
+    assert c.state() == "waiting"
+    assert shows(c, [0.0; 9])
+}
+
+test "up returns to rest" {
+    let c = ControlHand.new()
+    c.pick = 6
+    c.key(.Down)
+    run(mut c, 1.0, false)
+    c.key(.Up)
+    assert c.state() == "waiting"
+    assert c.pick == 6
+    assert shows(c, [0.0; 9])
+}
+
+test "left from the first movement selects the last" {
+    let c = ControlHand.new()
+    c.key(.Left)
+    assert c.pick == 16
+    c.key(.Right)
+    assert c.pick == 0
+}
+
+test "keys do nothing during a session, and none while a stream is live" {
+    let c = ControlHand.new()
+    c.session = true
+    for k in [Key.Left, Key.Right, Key.Down, Key.Up, Key.Space] { c.key(k) }
+    assert c.pick == 0 && c.state() == "waiting"
+    c.session = false
+    c.step(0.1, true)
+    for k in [Key.Left, Key.Right, Key.Down, Key.Up, Key.Space] { c.key(k) }
+    assert c.pick == 0 && c.state() == "waiting"
+}
+
+test "a live stream takes the hand, and the end of it stops the trajectory" {
+    let c = ControlHand.new()
+    assert c.start_trajectory("Index", 1.0, 0.0, 0.0)
+    assert c.trajectory == "Index"
+    run(mut c, 0.5, false)
+    c.stream(3, 0.6)
+    c.step(0.1, true)
+    assert shows(c, one(3, 0.6))
+    assert !c.set_movement("Fist", false)
+    assert !c.start_trajectory("Fist", 1.0, 0.0, 0.0)
+    assert shows(c, one(3, 0.6))
+    c.step(0.1, false)
+    assert c.trajectory == ""
+    assert c.state() == "waiting"
+    assert shows(c, [0.0; 9])
+}
+
+test "old stream values don't come back" {
+    let c = ControlHand.new()
+    c.stream(2, 1.0)
+    c.step(0.1, true)
+    c.step(0.1, false)
+    c.stream(3, 0.5)
+    c.step(0.1, true)
+    assert shows(c, one(3, 0.5))
+}
+
+test "other channels hold while one streams" {
+    let c = ControlHand.new()
+    c.stream(2, 0.4)
+    c.step(0.1, true)
+    c.stream(3, 5.0)
+    c.step(0.1, true)
+    assert shows(c, [0.0, 0.0, 0.4, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+}
+
+test "stopping a running trajectory selects Rest" {
+    let c = ControlHand.new()
+    assert c.start_trajectory("Fist", 1.0, 0.0, 0.0)
+    run(mut c, 0.5, false)
+    c.stop_trajectory()
+    assert c.trajectory == ""
+    assert MOVEMENTS[c.pick].name == "Rest"
+    assert c.state() == "frozen"
+    assert shows(c, [0.0; 9])
+}
+
+test "stopping without a trajectory leaves a held state alone" {
+    let c = ControlHand.new()
+    assert c.set_movement("Fist", false)
+    c.stop_trajectory()
+    assert shows(c, FIST)
+}
+
+test "a key ends a trajectory for good" {
+    let c = ControlHand.new()
+    assert c.start_trajectory("Fist", 1.0, 0.0, 0.0)
+    c.key(.Up)
+    assert c.trajectory == ""
+}
+
+test "a trajectory keeps its speed settings" {
+    let c = ControlHand.new()
+    assert c.start_trajectory("Index", 1.0, 0.0, 0.0)
+    for _ in 0..5u64 {
+        run(mut c, 0.5, false)
+        assert c.state() == "closing"
+        assert std.f32.abs(published(c.pose())[2] - 0.707) < 0.01
+        run(mut c, 1.0, false)
+        assert c.state() == "opening"
+        assert std.f32.abs(published(c.pose())[2] - 0.707) < 0.01
+        run(mut c, 0.5, false)
+    }
+    // These keep 1 Hz and no pauses.
+    assert c.start_trajectory("Index", 0.0, -1.0, -1.0)
+    run(mut c, 2.5, false)
+    assert c.state() == "closing"
+    assert std.f32.abs(published(c.pose())[2] - 0.707) < 0.01
+}
+
+test "an absurd speed doesn't hang the program" {
+    let c = ControlHand.new()
+    assert c.start_trajectory("Index", 1.0e30, 0.0, 0.0)
+    run(mut c, 1.0, false)
+}
+
+test "a long pause moves the hand by one turn at most" {
+    let (a, b) = (ControlHand.new(), ControlHand.new())
+    assert a.set_movement("Index", true) && b.set_movement("Index", true)
+    a.step(30.0, false)
+    b.step(0.1, false)
+    assert published(a.pose()) == published(b.pose())
+    let (f, g) = (Follower { blend: true }, Follower { blend: true })
+    f.set(2, 1.0)
+    g.set(2, 1.0)
+    f.step(30.0)
+    g.step(0.1)
+    assert published(f.pose()) == published(g.pose())
+}
+
+test "the predicted hand follows at once, and rests at once" {
+    let f = Follower {}
+    f.set(2, 0.8)
+    assert near(published(f.pose()), one(2, 0.8))
+    f.set(2, -7.0)
+    assert near(published(f.pose()), one(2, -1.0))
+    f.rest()
+    assert near(published(f.pose()), [0.0; 9])
+}
+
+test "blending moves by speed times time and never past the target" {
+    let f = Follower { blend: true }
+    f.set(2, 0.8)
+    assert near(published(f.pose()), [0.0; 9])
+    f.step(0.1)
+    assert near(published(f.pose()), one(2, 0.4))
+    f.speed = 25.0
+    f.step(0.1)
+    assert near(published(f.pose()), one(2, 0.8))
+}
+
+test "a sweep goes there at once also with smoothing" {
+    let f = Follower { blend: true }
+    f.jump(2, 1.0)
+    assert published(f.pose()) == one(2, 1.0)
+    f.step(0.0167)
+    assert published(f.pose()) == one(2, 1.0)
+}
+
+test "a cycle lasts as long as it was set to" {
+    let c = ControlHand.new()
+    assert c.start_trajectory("Index", 1.0, 0.0, 0.0)
+    // 20.3 s in steps that don't divide a phase: ten cycles and 0.3 s.
+    for _ in 0..290u64 { c.step(0.07, false) }
+    assert std.f32.abs(published(c.pose())[2] - 0.454) < 0.01
+}
+
+test "the bar follows the phases" {
+    let c = ControlHand.new()
+    assert c.spans() == [2.0, 1.0, 2.0, 1.0]
+    assert c.done() == [0.0; 4]
+    assert c.set_movement("Index", true)
+    run(mut c, 1.0, false)
+    assert std.f32.abs(c.done()[0] - 0.5) < 0.01
+    run(mut c, 1.5, false)
+    let d = c.done()
+    assert d[0] == 1.0 && std.f32.abs(d[1] - 0.5) < 0.01 && d[2] == 0.0
+    run(mut c, 3.0, false)
+    let e = c.done()
+    assert e[2] == 1.0 && std.f32.abs(e[3] - 0.5) < 0.01
+    assert c.set_movement("Fist", false)
+    assert c.done() == [0.0; 4]
+}
+
+test "no pause, no bar for it" {
+    let c = ControlHand.new()
+    assert c.start_trajectory("Index", 1.0, 0.0, 0.0)
+    run(mut c, 0.5, false)
+    assert c.spans() == [1.0, 0.0, 1.0, 0.0]
+    assert std.f32.abs(c.done()[0] - 0.5) < 0.01
+}
+
+test "a stream that takes the hand ends the trajectory at once" {
+    let c = ControlHand.new()
+    c.session = true
+    assert c.start_trajectory("Index", 1.0, 1.0, 1.0)
+    run(mut c, 0.5, false)
+    c.step(0.1, true)
+    // Otherwise a recording is told that Index runs while the hand shows something else.
+    assert c.trajectory == ""
+    assert c.state() == "waiting"
+    assert c.session
+}
+
+test "the keys work again once whoever recorded is gone" {
+    let c = ControlHand.new()
+    c.session = true
+    assert c.start_trajectory("Index", 1.0, 1.0, 1.0)
+    c.press(.Up, false)
+    assert c.trajectory == "Index"
+    c.press(.Up, true)
+    assert c.trajectory == ""
+    assert !c.session
+}
+
+test "a setting stays in its range and on its steps" {
+    let s = Settings {}
+    assert s.with(.Speed, 0.0).speed == 0.05
+    assert s.with(.Speed, 9.0).speed == 2.0
+    assert std.f32.abs(s.with(.Hold, 3.47).hold - 3.5) < 0.0001
+    assert s.with(.Rest, -1.0).rest == 0.0
+    assert s.with(.Smoothing, 1.0).smoothing && !s.with(.Smoothing, 0.0).smoothing
+    assert s.with(.Delay, 0.0).delay == 0.05
+}
+
+test "kept settings come back, and a broken file means the usual ones" {
+    let s = Settings {}.with(.Hold, 3.4).with(.Smoothing, 1.0).with(.Delay, 0.35)
+    assert Settings.read(s.written()) == s
+    assert Settings.read("") == Settings {}
+    assert Settings.read(r"{5") == Settings {}
+    assert Settings.read(Settings { speed: 0.0, hold: 1.0e9, rest: 1.0, smoothing: false, delay: 0.0 }.written()) == Settings { speed: 0.05, hold: 10.0, rest: 1.0, smoothing: false, delay: 0.05 }
+}
+
+test "the hands take every setting and give it back" {
+    let h = Hands.new(Settings {})
+    assert h.settings() == Settings {}
+    for w in SETTINGS {
+        let r = w.range()
+        for i in 0..201u64 {
+            let to = ui.kit.slider_from_ratio(i.to_f32() / 200.0, r)
+            h.turn(w, to, false)
+            assert std.f32.abs(h.settings().of(w) - to) < 0.0001
+        }
+        h.turn(w, Settings {}.of(w), false)
+        assert h.settings().usual()
+    }
+}
+
+test "the hand doesn't leap while somebody changes the settings" {
+    let h = Hands.new(Settings {})
+    h.control.key(.Right)
+    h.control.key(.Down)
+    let before = 0.0f32
+    for i in 0..3000u64 {
+        // Every value of the three sliders, back and forth.
+        let r = std.f32.abs(std.f32.sin(i.to_f32() * 0.37))
+        let w = [Setting.Speed, .Hold, .Rest][i % 3]
+        h.turn(w, ui.kit.slider_from_ratio(r, w.range()), false)
+        assert std.f32.abs(h.control.reach() - before) < 0.0001
+        h.control.step(0.0167, false)
+        before = h.control.reach()
+    }
+}
+
+test "MyoGestic's recording can't be disturbed from the panel" {
+    let h = Hands.new(Settings {})
+    h.control.session = true
+    h.turn(.Hold, 4.0, false)
+    assert h.settings() == Settings {}
+    // Whoever recorded is gone.
+    h.turn(.Hold, 4.0, true)
+    assert h.settings().hold == 4.0
+}

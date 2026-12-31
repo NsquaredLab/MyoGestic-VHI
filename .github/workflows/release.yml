@@ -8,169 +8,100 @@ on:
 permissions:
   contents: write  # required to create the GitHub Release in the release job
 
+env:
+  BLOOD_VERSION: 0.0.28
+
 jobs:
   export:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            preset: "Linux"
-            godot_output: dist/VHI.x86_64
-            rid: linux-x64
-            godot_platform: linuxbsd
-            data_dir: dist/data_VHI_godot_linuxbsd_x86_64
+          # Not ubuntu-latest: a program built there may need a newer Linux than people have.
+          - os: ubuntu-24.04
+            blood: linux-x86_64.tar.gz
+            sum: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+            liblsl: linux-x64
             artifact: VHI-linux-x64.tar.gz
-            templates_path: ~/.local/share/godot/export_templates
-            key_native: libcoreclr.so
 
-          - os: windows-latest
-            preset: "Windows Desktop"
-            godot_output: dist/VHI.exe
-            rid: win-x64
-            godot_platform: windows
-            data_dir: dist/data_VHI_godot_windows_x86_64
+          - os: windows-2025
+            blood: windows-x86_64.zip
+            sum: 096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
+            liblsl: win-x64
             artifact: VHI-windows-x64.zip
-            templates_path: ~\AppData\Roaming\Godot\export_templates
-            key_native: coreclr.dll
 
-          - os: macos-latest
-            preset: "macOS"
-            godot_output: dist/VHI.app
-            rid: osx-arm64
-            godot_platform: macos
-            # macOS bundles the data dir inside the .app structure.
-            data_dir: dist/VHI.app/Contents/Resources/data_VHI_godot_macos_arm64
+          - os: macos-26
+            blood: macos-arm64.tar.gz
+            sum: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+            liblsl: osx-arm64
             artifact: VHI-macos-arm64.zip
-            templates_path: ~/Library/Application Support/Godot/export_templates
-            key_native: libcoreclr.dylib
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v6
 
-      # global.json at repo root pins .NET 8.0.x; setup-dotnet@v5 respects it.
-      - name: Set up .NET 8 SDK
-        uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: "8.0.x"
-
-      # chickensoft-games/setup-godot installs Godot 4.6.1 with .NET support,
-      # downloads the matching export templates, and puts `godot` on PATH.
-      - name: Set up Godot 4.6.1 .NET
-        uses: chickensoft-games/setup-godot@v2
-        with:
-          version: 4.6.1
-          use-dotnet: true
-          include-templates: true
-
-      - name: Cache NuGet packages
-        uses: actions/cache@v5
-        with:
-          path: ~/.nuget/packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('VHI_godot.csproj', '.config/dotnet-tools.json') }}
-          restore-keys: |
-            nuget-${{ runner.os }}-
-
-      - name: Cache Godot export templates
-        uses: actions/cache@v5
-        with:
-          path: ${{ matrix.templates_path }}
-          key: godot-templates-${{ matrix.os }}-4.6.1-mono
-
-      - name: Restore C# project
-        run: dotnet restore VHI_godot.csproj
-        shell: bash
-
-      # First headless pass so Godot imports resources into .godot/. The
-      # `|| true` is because a fresh import can exit non-zero on warnings that
-      # don't actually break the export.
-      - name: Headless import pass
-        run: godot --headless --import --quit-after 60 || true
-        shell: bash
-
-      - name: Create dist directory
-        run: mkdir -p dist
-        shell: bash
-
-      # Godot's own export. On macOS (and possibly Linux/Windows) the .NET
-      # bundling step inside this call silently fails (godot#94957) and the
-      # resulting bundle ships without DLLs. We still need to run it to get
-      # the bundle structure / icon / .pck; we then manually drop in the
-      # publish output in the next step.
-      - name: Godot --export-release (shell only)
-        run: godot --headless --export-release "${{ matrix.preset }}" "${{ matrix.godot_output }}"
-        shell: bash
-
-      # Self-contained publish: includes the .NET runtime + every dependency.
-      # `-p:GodotTargetPlatform=<platform>` tells Godot.NET.Sdk to wire up the
-      # right native interop bits for the target.
-      - name: Publish .NET (self-contained, ${{ matrix.rid }})
+      - name: Install what Blood needs on Linux
+        if: runner.os == 'Linux'
+        # Blood needs Clang 19 or newer.
         run: |
-          dotnet publish VHI_godot.csproj \
-            -c ExportRelease -r ${{ matrix.rid }} --self-contained true \
-            -p:GodotTargetPlatform=${{ matrix.godot_platform }} \
-            -p:DebugType=None -p:DebugSymbols=false \
-            -o publish/${{ matrix.rid }}
-        shell: bash
+          sudo apt-get update
+          sudo apt-get install -y clang-19 patchelf xvfb mesa-vulkan-drivers \
+            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libharfbuzz-dev libfontconfig-dev libfreetype-dev
+          sudo sh blood/lib/fetch-wgpu.sh
+          echo "BLOOD_CC=clang-19" >>"$GITHUB_ENV"
 
-      # Stitch the publish output into the bundle at Godot's expected data
-      # dir. macOS path lives inside the .app; Linux/Windows live alongside
-      # the binary.
-      - name: Stitch publish output into the bundle
+      - name: Install Blood
         run: |
-          rm -rf "${{ matrix.data_dir }}"
-          mkdir -p "${{ matrix.data_dir }}"
-          # `cp -R` instead of rsync — rsync is not on the Windows runner by
-          # default. cp -R works on all three OSes via Git Bash on Windows.
-          cp -R publish/${{ matrix.rid }}/. "${{ matrix.data_dir }}/"
-        shell: bash
+          file=blood-$BLOOD_VERSION-${{ matrix.blood }}
+          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$file"
+          if command -v sha256sum >/dev/null; then got=$(sha256sum <"$file"); else got=$(shasum -a 256 <"$file"); fi
+          [ "${got%% *}" = "${{ matrix.sum }}" ] || { echo "::error::wrong checksum: $got"; exit 1; }
+          mkdir "$RUNNER_TEMP/blood"
+          case $file in
+            # Git Bash has no unzip there, but the tar of Windows reads zip files.
+            *.zip) "$SYSTEMROOT/System32/tar.exe" -xf "$file" -C "$RUNNER_TEMP/blood" ;;
+            *) tar -xzf "$file" -C "$RUNNER_TEMP/blood" ;;
+          esac
+          rm "$file"
+          echo "BLOOD=$(find "$RUNNER_TEMP/blood" -type f \( -name blood -o -name blood.exe \) | head -1)" >>"$GITHUB_ENV"
 
-      # Sanity check: the assembly + runtime native must be in the bundle.
-      # If they're missing, the resulting binary would crash with "Assemblies
-      # not found" - fail loudly rather than ship a broken artifact.
-      - name: Verify bundle contains .NET assemblies
+      - name: Build
         run: |
-          test -f "${{ matrix.data_dir }}/VHI_godot.dll"     || { echo "::error::VHI_godot.dll missing"; exit 1; }
-          test -f "${{ matrix.data_dir }}/GodotSharp.dll"   || { echo "::error::GodotSharp.dll missing"; exit 1; }
-          test -f "${{ matrix.data_dir }}/${{ matrix.key_native }}" || { echo "::error::${{ matrix.key_native }} missing"; exit 1; }
-          echo "✓ bundle has the .NET runtime + project DLLs"
-        shell: bash
+          sh blood/lib/fetch.sh ${{ matrix.liblsl }}
+          sh blood/test.sh
+          sh blood/build.sh
 
-      # macOS only: re-sign without the hardened runtime. Godot's export
-      # ad-hoc-signs with `hardened` enabled, which silently breaks the
-      # embedded .NET host. We re-sign with bare ad-hoc and assert the
-      # `runtime` flag is gone.
-      - name: macOS - re-sign without hardened runtime
-        if: matrix.os == 'macos-latest'
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v8.1.0
+
+      - name: Compare the hands of the packed program with the saved pictures
         run: |
-          codesign --force --deep --sign - "${{ matrix.godot_output }}"
-          info=$(codesign -dv "${{ matrix.godot_output }}" 2>&1 || true)
-          echo "$info" | grep -E '^CodeDirectory|flags=' || true
-          if echo "$info" | grep -q 'runtime'; then
-            echo "::error::Hardened runtime still present after re-sign" >&2
-            exit 1
-          fi
-        shell: bash
+          mkdir unpacked pictures
+          case ${{ matrix.artifact }} in
+            *.tar.gz) tar -xzf "blood/dist/${{ matrix.artifact }}" -C unpacked ;;
+            *windows*) "$SYSTEMROOT/System32/tar.exe" -xf "blood/dist/${{ matrix.artifact }}" -C unpacked ;;
+            *) unzip -q "blood/dist/${{ matrix.artifact }}" -d unpacked ;;
+          esac
+          case $RUNNER_OS in
+            Linux) vhi=unpacked/VHI.x86_64 inside=--inside ;;
+            Windows) vhi=unpacked/VHI.exe inside= ;;
+            macOS)
+              vhi="unpacked/VHI.app/Contents/MacOS/Virtual Hand Interface" inside=
+              codesign --verify --deep --strict unpacked/VHI.app
+              ;;
+          esac
+          "$vhi" --pictures pictures
+          uv run --no-project --with pillow --with numpy python tests/pictures.py pictures $inside
 
-      # Per-OS packaging.
-      - name: Package - Linux
-        if: matrix.os == 'ubuntu-latest'
+      # Linux only: the tests need a window, and there a virtual screen will do.
+      - name: Test the packed program
+        if: runner.os == 'Linux'
         run: |
-          chmod +x dist/VHI.x86_64
-          tar -czf "${{ matrix.artifact }}" -C dist .
-        shell: bash
-
-      - name: Package - Windows
-        if: matrix.os == 'windows-latest'
-        run: Compress-Archive -Path dist\* -DestinationPath "${{ matrix.artifact }}"
-        shell: pwsh
-
-      - name: Package - macOS
-        if: matrix.os == 'macos-latest'
-        # `ditto` preserves macOS bundle metadata; plain `zip` would corrupt
-        # the .app and Finder would refuse to unzip it.
-        run: ditto -ck --sequesterRsrc --keepParent "${{ matrix.godot_output }}" "${{ matrix.artifact }}"
-        shell: bash
+          VHI_BIN=$PWD/unpacked/VHI.x86_64 xvfb-run -a -s '-screen 0 1920x1200x24' \
+            uv run --locked --group test pytest tests/test_v2_contract.py tests/test_blood.py tests/test_blood_process.py -m 'not slow'
 
       - name: Upload platform artifact
         # actions/upload-artifact@v7 silently fails the upload step on Windows
@@ -180,7 +111,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}
+          path: blood/dist/${{ matrix.artifact }}
+          if-no-files-found: error
 
   release:
     # Only on real tag pushes - workflow_dispatch runs export but skips this.
@@ -188,6 +120,8 @@ jobs:
     needs: export
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
+
       - name: Download all platform artifacts
         # Version-paired with actions/upload-artifact@v4 above.
         uses: actions/download-artifact@v4
@@ -195,10 +129,30 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      - name: Create / update GitHub Release
+      # MyoGestic installs the latest release, so an incomplete one breaks it for everybody.
+      - name: Check the three files and the version
+        run: |
+          [ "v$(sed -n 's/^    version: "\(.*\)"/\1/p' blood/package.blood)" = "$GITHUB_REF_NAME" ]
+          [ "$(ls artifacts | tr '\n' ' ')" = "VHI-linux-x64.tar.gz VHI-macos-arm64.zip VHI-windows-x64.zip " ]
+          has() { for f in "$@"; do grep -qxF -- "$f" list || { echo "::error::$f is missing"; exit 1; }; done; }
+          tar -tzf artifacts/VHI-linux-x64.tar.gz >list
+          has ./VHI.x86_64 ./hand.bin ./logo.png ./liblsl.so.2 ./libwgpu_native.so
+          unzip -Z1 artifacts/VHI-windows-x64.zip >list
+          has VHI.exe hand.bin logo.png lsl.dll msvcp140.dll vcruntime140.dll vcruntime140_1.dll
+          unzip -Z1 artifacts/VHI-macos-arm64.zip >list
+          app=VHI.app/Contents
+          has "$app/MacOS/Virtual Hand Interface" "$app/MacOS/liblsl.2.dylib" "$app/Resources/hand.bin" "$app/Resources/logo.png"
+          # The release text starts with this version's part of the changelog.
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = index($0, "[" v "]")} p && !/^## /' CHANGELOG.md >notes.md
+          [ -s notes.md ]
+
+      # A draft: MyoGestic takes the latest release, and a draft is none. docs/how-to/build-and-export.md
+      # says what to do before that.
+      - name: Draft the GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           files: artifacts/*
+          body_path: notes.md
           generate_release_notes: true
-          draft: false
+          draft: true
           prerelease: false

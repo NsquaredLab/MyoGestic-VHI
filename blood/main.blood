@@ -1,0 +1,48 @@
+/// The Virtual Hand Interface.
+namespace vhi
+
+const USAGE: str = "Options:\n  --peer COMPUTER   look for streams on that computer instead of this one\n  --pictures DIR    save pictures of the window and end"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, std.mem.Arena, Lsl, CEnv, Mac, Win } {
+        let args = std.os.args()
+        if args.len() == 2 && args[0] == "--pictures" { return pictures(args[1]) }
+        let peer = "127.0.0.1"
+        if args.len() > 0 {
+            if args[0] != "--peer" || args.len() > 2 { std.sys.Stdio.eprintln(USAGE); return 2 }
+            peer = if args.len() == 2 { args[1].clone() } else { "" }
+        }
+        // Before anything of liblsl runs, or it searches the whole network.
+        let wrote = use_settings(peer) catch {
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("--peer needs a computer's name or IP address"); return 2 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("LSL settings: can't use $path"); return 2 }
+        }
+        defer { if wrote is .Some(path) { std.sys.Fs.remove(path) ?? () } }
+        let model = load_model() catch { _ => return 2 }
+        // `Quit` is Ctrl-Break on Windows.
+        let watcher = std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int, std.sys.Signal.Quit]) catch { _ => return 2 }
+        defer { std.sys.Signals.close(move watcher) ?? () }
+        let kept = choice()
+        let mine = last_settings(kept)
+        let board = std.sync.Mutex.new(Board.new())
+        let slots = Slots.new()
+        let code = 0u8
+        scope {
+            // A copy that ends at once must not search beside the first one.
+            let search = fork { if served(board) { searcher(slots) } }
+            let task = fork {
+                let c = clock(board, slots, mine)
+                board.with { mut b => { b.stop = true } }
+                c
+            }
+            let window = show(model, board, watcher, kept, mine)
+            board.with { mut b => { b.stop = true } }
+            let turns = std.tasks.Task.join_ok(move task)
+            code = if turns != 0 { turns } else { window }
+            std.sync.Atomic.store(slots.stop, true, .Release)
+            std.tasks.Task.join_ok(move search)
+        }
+        let _ = std.sync.Mutex.into_inner(move board)
+        code
+    }
+}

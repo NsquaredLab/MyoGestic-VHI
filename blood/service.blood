@@ -1,0 +1,269 @@
+/// The eight calls of `proto/remote_control.proto`.
+namespace vhi
+
+const VERSION: str = "3.0.0"
+/// One stream for each degree of freedom, named for its address. MyoGestic checks this number.
+const VOCABULARY: str = "2"
+const GESTURE: str = "vhi.control.gesture"
+
+const DESCRIBES: [str; 9] = [
+    "thumb flexion (bones 1-3, X axis)",
+    "thumb abduction (bones 1-3, Z axis). The distal bone's Z gain is 0, so two of the three thumb bones move. Above 0 the metacarpal (WaveBone_2, outside the 16 joints a sweep reads) also swings the thumb up to 45° out of the palm plane.",
+    "index flexion (bones 4-6)",
+    "middle flexion (bones 7-9)",
+    "ring flexion (bones 10-12)",
+    "little flexion (bones 13-15)",
+    "wrist flexion (bone 0, X axis). Bone 0 parents every digit, so the whole hand turns with it.",
+    "wrist abduction: the hand tilts sideways, +1 towards the thumb (bone 0, Y axis, positive degrees mean towards the thumb). Bone 0 parents every digit, so the whole hand turns with it.",
+    "wrist rotation — pronation/supination (bone 0, Z axis, the hand's long axis). There is no forearm to carry the motion.",
+]
+
+fn continuous(address: str, description: str) -> myogestic.remote.ControlCapability {
+    myogestic.remote.ControlCapability { address: address.clone(), kind: .Continuous, lo: -1.0, hi: 1.0, description: description.clone() }
+}
+
+/// Every control of this program and what it means, encoded.
+pub fn manifest() -> Vec<u8> {
+    let m = myogestic.remote.ControlManifest {
+        target_name: "Virtual Hand Interface", vocabulary_version: VOCABULARY, target_version: VERSION
+    }
+    let shown: [u64; 9] = [2, 3, 4, 5, 0, 1, 6, 7, 8]
+    for c in shown { m.capabilities.push(continuous("vhi.prediction.${DOFS[c].name}", DESCRIBES[c])) }
+    for d in DOFS {
+        m.capabilities.push(continuous("vhi.control.pose.${d.name}", "control-hand pose, driven by an operator or a setup script rather than by a model. Nothing to request: the control hand follows these streams while any of them is delivering, and gives itself back to its own movements once the last one goes stale."))
+    }
+    m.capabilities.push(myogestic.remote.ControlCapability {
+        address: GESTURE, kind: .Discrete, states: names(), rest_state: "Rest", activation_threshold: 0.6
+        description: "a control-hand movement preset, held until changed. Includes whole-hand gestures (Fist, pinches, Pointing) and the wrist movements this rig can render, which the prediction controls cannot."
+    })
+    m.encode()
+}
+
+/// The bones one control moves back and forth to show what it does, step by step.
+pub struct Sweep {
+    call: Call
+    channel: u64
+    both: bool
+    /// Nanoseconds between two steps.
+    gap: u64
+    due: u64
+    step: u64
+    /// Degrees per joint at +1 and at -1, for the joints that moved.
+    hi: [f32; 16]
+    lo: [f32; 16]
+    moved: [bool; 16]
+}
+
+/// Both hands and what clients ask of them.
+pub struct Hands {
+    control: ControlHand
+    predicted: Follower
+    sweep: Option<Sweep>
+    /// When a client last set a value of the predicted hand, or 0.
+    asked: u64
+}
+
+pub fn Hands.new(kept: Settings) -> Hands {
+    let h = Hands { control: ControlHand.new(), predicted: Follower {}, sweep: .None, asked: 0 }
+    for w in SETTINGS { h.turn(w, kept.of(w), true) }
+    h
+}
+
+/// As they are now, whoever set them.
+pub fn Hands.settings(h: Hands) -> Settings {
+    let c = h.control
+    Settings { speed: c.hz, hold: c.hold_s, rest: c.rest_s, smoothing: h.predicted.blend, delay: 1.0 / h.predicted.speed }
+}
+
+/// A change in the settings panel. `alone` is as for `ControlHand.press`.
+pub fn Hands.turn(mut h: Hands, w: Setting, to: f32, alone: bool) {
+    if alone { h.control.session = false }
+    if h.control.session { return }
+    let s = h.settings().with(w, to)
+    match w {
+        .Speed | .Hold | .Rest => h.control.pace(s.speed, s.hold, s.rest),
+        .Smoothing => h.predicted.blend = s.smoothing,
+        .Delay => h.predicted.speed = 1.0 / s.delay,
+    }
+}
+
+/// What the window shows. `live`: predictions arrive. `client`: a gRPC client is connected.
+pub fn Hands.shown(h: Hands, live: bool, client: bool) -> Shown {
+    let c = h.control
+    Shown {
+        control: c.pose(), predicted: h.predicted.pose(), movement: MOVEMENTS[c.pick].name.clone(), state: c.state()
+        spans: c.spans(), done: if c.live { [0.0; 4] } else { c.done() }
+        live: live || h.sweep is .Some(_), streamed: c.live, session: c.session && client, settings: h.settings(), w: 0.0, h: 0.0
+    }
+}
+
+fn channel_of(address: str) -> Option<u64> {
+    for i in 0..9u64 { if "vhi.prediction.${DOFS[i].name}" == address { return .Some(i) } }
+    .None
+}
+
+/// Why an address is refused, with the right one if it is a longer or shorter form of it.
+fn not_renderable(name: str) -> str {
+    let near: Vec<str> = []
+    for d in DOFS {
+        let address = "vhi.prediction.${d.name}"
+        if address.starts_with("$name.") || name.starts_with("$address.") { near.push(address) }
+    }
+    near.sort()
+    if near.len() == 0 { return "not renderable — see GetControlManifest" }
+    "not renderable — did you mean ${std.text.join(near, " or ")}? See GetControlManifest"
+}
+
+/// A movement by its name, whatever its case.
+fn movement_of(state: str) -> Option<str> {
+    for m in MOVEMENTS { if std.text.eq_fold(m.name, state) { return .Some(m.name.clone()) } }
+    .None
+}
+
+fn names() -> Vec<str> {
+    let out: Vec<str> = []
+    for m in MOVEMENTS { out.push(m.name.clone()) }
+    out
+}
+
+fn Hands.set_control(mut h: Hands, q: myogestic.remote.SetControlRequest, now: u64) -> myogestic.remote.ControlAck {
+    let rejected: Vec<myogestic.remote.ControlAck_RejectedEntry> = []
+    for e in q.continuous {
+        let why = match channel_of(e.key) {
+            .None => not_renderable(e.key),
+            .Some(c) => if std.f32.is_finite(e.value) { h.predicted.set(c, e.value); h.asked = now; "" } else { "not finite" },
+        }
+        if why != "" { rejected.push(myogestic.remote.ControlAck_RejectedEntry { key: e.key.clone(), value: why }) }
+    }
+    for e in q.discrete {
+        let why = h.gesture(e.key, e.value)
+        if why != "" { rejected.push(myogestic.remote.ControlAck_RejectedEntry { key: e.key.clone(), value: why }) }
+    }
+    myogestic.remote.ControlAck { applied: rejected.len() == 0, rejected: move rejected }
+}
+
+/// Holds a movement's end pose. Returns why not, or an empty text.
+fn Hands.gesture(mut h: Hands, address: str, state: str) -> str {
+    if address != GESTURE {
+        return "'$address' is not a discrete control this build exports — the only one is '$GESTURE'. See GetControlManifest."
+    }
+    // A recording is aligned with the running trajectory.
+    if h.control.trajectory != "" {
+        return "a recording trajectory is running ('${h.control.trajectory}') — stop it before commanding discrete DOFs"
+    }
+    let .Some(name) = movement_of(state) else { return "no movement matches state '$state' — see GetControlManifest" }
+    if h.control.set_movement(name, false) { "" } else { "'$name' was refused — a control-pose stream is driving the control hand" }
+}
+
+fn Hands.start(mut h: Hands, q: myogestic.remote.StartRecordingTrajectoryRequest) -> myogestic.remote.RecordingAck {
+    let message = if h.control.trajectory != "" {
+        "a trajectory is already running ('${h.control.trajectory}') — stop it before starting another"
+    } else if h.control.start_trajectory(q.movement, q.frequency_hz, q.hold_time_s, q.rest_time_s) {
+        ""
+    } else {
+        "could not start '${q.movement}' — a control-pose stream is driving the control hand, or that movement does not exist (offers [${std.text.join(names(), ", ")}])"
+    }
+    myogestic.remote.RecordingAck { applied: message == "", message }
+}
+
+fn Hands.recording(h: Hands) -> myogestic.remote.RecordingSessionState {
+    myogestic.remote.RecordingSessionState {
+        recording_session_active: h.control.session, trajectory_running: h.control.trajectory != ""
+        trajectory_movement: h.control.trajectory.clone(), animation_state: h.control.state()
+        available_movements: names(), current_movement: MOVEMENTS[h.control.pick].name.clone()
+    }
+}
+
+/// Starts a sweep. `sweep_turn` answers the call when it is over.
+fn Hands.start_sweep(mut h: Hands, mut r: Remote, move c: Call, q: myogestic.remote.SweepControlRequest, now: u64) {
+    let found: Option<u64> = if h.sweep is .Some(_) { .None } else { channel_of(q.name) }
+    let .Some(channel) = found else {
+        let message = if h.sweep is .Some(_) { "a sweep is already running — try again when it is over" } else { "${q.name} is ${not_renderable(q.name)}" }
+        r.answer(c, (myogestic.remote.SweepControlReply { completed: false, message }).encode().view_of())
+        return
+    }
+    let seconds = if q.duration_s > 0.0 { std.num.clamp<f32>(q.duration_s, 0.2, 30.0) } else { 2.0f32 }
+    // Rest, +1, rest, and with both directions -1, rest: one wait after each.
+    let gap = (seconds.to_f64() * 1.0e9 / (if q.both_directions { 5.0 } else { 3.0 })).to_u64()
+    h.predicted.rest()
+    h.sweep = .Some(Sweep { call: move c, channel, both: q.both_directions, gap, due: now + gap, step: 0, hi: [0.0; 16], lo: [0.0; 16], moved: [false; 16] })
+}
+
+/// Takes the running sweep one step further if that is due. It measures the joints, so it doesn't wait
+/// for the smoothing. A sweep nobody waits for any more ends, and the hand goes to rest.
+pub fn Hands.sweep_turn(mut h: Hands, mut r: Remote, now: u64) {
+    let .Some(s) = std.mem.replace(mut h.sweep, .None) else { return }
+    if r.over(s.call, now) { h.predicted.rest(); return }
+    if now >= s.due {
+        // From when it was due, or a short sweep takes longer than asked. After a pause, from now.
+        s.due = if now < s.due + s.gap { s.due } else { now } + s.gap
+        match s.step {
+            0 => h.predicted.jump(s.channel, 1.0),
+            2 if s.both => h.predicted.jump(s.channel, -1.0),
+            1 | 3 => {
+                let deg = h.predicted.pose().deg
+                let d = DOFS[s.channel]
+                for j in 0..16u64 {
+                    // Every joint counts, so a control that moves too much shows.
+                    if std.f32.abs(deg[j][0]) < 0.5 && std.f32.abs(deg[j][1]) < 0.5 && std.f32.abs(deg[j][2]) < 0.5 { continue }
+                    s.moved[j] = true
+                    if s.step == 1 { s.hi[j] = d.sign * deg[j][d.axis] } else { s.lo[j] = d.sign * deg[j][d.axis] }
+                }
+                h.predicted.rest()
+            },
+            _ => { r.answer(s.call, s.reply().encode().view_of()); return },
+        }
+        s.step += 1
+    }
+    h.sweep = .Some(move s)
+}
+
+fn Sweep.reply(s: Sweep) -> myogestic.remote.SweepControlReply {
+    let out = myogestic.remote.SweepControlReply { completed: true, matched_expectation: true }
+    let full: [f32; 9] = [0.0; 9]
+    full[s.channel] = 1.0
+    let want = standard(full).deg
+    for j in 0..16u64 {
+        if s.moved[j] { out.observed.push(myogestic.remote.SweepObservation { element: BONE_NAMES[j].clone(), degrees_at_hi: s.hi[j], degrees_at_lo: s.lo[j] }) }
+        if s.moved[j] != (want[j][DOFS[s.channel].axis] != 0.0) { out.matched_expectation = false }
+    }
+    out
+}
+
+/// Answers one call, or starts the sweep it asks for.
+pub fn serve(mut h: Hands, mut r: Remote, move c: Call, now: u64) {
+    if r.over(c, now) { return }
+    let method = c.path.strip_prefix("/myogestic.remote.RemoteControl/") ?? ""
+    let answer = h.handle(method, c.body.view_of(), now) catch {
+        _ => { r.refuse(c, grpc.Status.internal("the request can't be read")); return }
+    }
+    if answer is .Some(body) { r.answer(c, body.view_of()); return }
+    if method != "SweepControl" { r.refuse(c, grpc.Status.unimplemented("${c.path} is not a call of this program")); return }
+    let q = myogestic.remote.SweepControlRequest.decode(c.body.view_of(), proto.Options {}) catch {
+        _ => { r.refuse(c, grpc.Status.internal("the request can't be read")); return }
+    }
+    h.start_sweep(mut r, move c, q, now)
+}
+
+/// The encoded answer of every call that is answered at once.
+fn Hands.handle(mut h: Hands, method: str, body: [u8], now: u64) -> Option<Vec<u8>> fails { proto.Error } {
+    let o = proto.Options {}
+    .Some(match method {
+        "GetControlManifest" => manifest(),
+        "SetControl" => { let q = myogestic.remote.SetControlRequest.decode(body, o)?; h.set_control(q, now).encode() },
+        "SetPresentation" => {
+            let q = myogestic.remote.SetPresentationRequest.decode(body, o)?
+            h.predicted.blend = q.blend
+            if q.blend_speed > 0.0 && std.f32.is_finite(q.blend_speed) { h.predicted.speed = q.blend_speed }
+            (myogestic.remote.ControlAck { applied: true }).encode()
+        },
+        "SetRecordingSession" => {
+            h.control.session = myogestic.remote.SetRecordingSessionRequest.decode(body, o)?.active
+            (myogestic.remote.RecordingAck { applied: true }).encode()
+        },
+        "StartRecordingTrajectory" => { let q = myogestic.remote.StartRecordingTrajectoryRequest.decode(body, o)?; h.start(q).encode() },
+        "StopRecordingTrajectory" => { h.control.stop_trajectory(); (myogestic.remote.RecordingAck { applied: true }).encode() },
+        "GetRecordingSessionState" => h.recording().encode(),
+        _ => { return .None },
+    })
+}

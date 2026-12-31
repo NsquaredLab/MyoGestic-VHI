@@ -1,82 +1,89 @@
 # Getting Started
 
-This walks you from a fresh clone to a running VHI window with a hand moving.
+From nothing to a moving hand.
 
-## Prerequisites
+## Install
 
-| Tool | Version | Notes |
-|---|---|---|
-| **Godot** | 4.6 **.NET** build | The Mono/.NET edition - *not* the standard build. C# won't load otherwise. |
-| **.NET SDK** | **8.0** | The project targets `net8.0` to match Godot 4.6's runtime. A .NET 8 SDK is also required for [exporting](how-to/build-and-export.md). |
-| **Python 3** | 3.x | Only for the LSL test scripts in `tests/` (`pip install pylsl numpy`). Optional. |
-
-!!! warning "Use the .NET build of Godot"
-    On macOS the .NET build is `Godot.app` reported as `…mono…` by
-    `Godot --version`. The standard (non-.NET) build cannot run VHI.
-
-## Restore and run
+With [MyoGestic](https://github.com/NsquaredLab/MyoGestic) installed, this gets the newest release for your computer and
+puts it where MyoGestic looks for it:
 
 ```bash
-# 1. Restore NuGet packages (SharpLSL, Grpc.AspNetCore, Tomlyn)
-dotnet restore
-
-# 2. Open the project in the Godot editor and press F5 - or run headless:
-godot --path .
+python -m myogestic.tools.install_vhi
 ```
 
-On first run VHI:
+Without MyoGestic, download the file for your computer from the
+[releases](https://github.com/NsquaredLab/MyoGestic-VHI/releases) and unpack it. Keep the files together: the program
+needs the ones beside it.
 
-- builds the C# assembly,
-- opens the main scene (`scenes/HandMain.tscn`) with the **control** and
-  **predicted** hands,
-- starts the [gRPC control server](concepts/grpc-control.md) on
-  `127.0.0.1:50051`,
-- begins resolving its [LSL inlets](concepts/lsl-streams.md) - one per DOF,
-  named `vhi.prediction.*` and `vhi.control.pose.*`.
+| | File | Needs |
+|---|---|---|
+| Mac | `VHI-macos-arm64.zip` | Apple silicon, macOS 14.4 or newer |
+| Windows | `VHI-windows-x64.zip` | 64-bit Windows 11 |
+| Linux | `VHI-linux-x64.tar.gz` | x86-64, Ubuntu 24.04 or as new, a Vulkan driver |
 
-You should see a console line like:
+Tested so far: macOS 27, Windows 11, and Ubuntu 24.04 on a virtual screen.
 
-```text
-✅ gRPC control server listening on 127.0.0.1:50051
+### Mac
+
+macOS blocks a program from the internet that isn't signed by a registered developer. Allow it once, then open it:
+
+```bash
+xattr -dr com.apple.quarantine VHI.app
+open VHI.app
 ```
+
+### Windows
+
+Windows may say that it protected your PC, because the program isn't signed. Click **More info**, then **Run anyway**.
+
+### Linux
+
+A desktop system usually has everything. If the program names a missing library, or no window opens:
+
+```bash
+sudo apt install libstdc++6 libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 \
+    libharfbuzz0b libfontconfig1 libfreetype6 mesa-vulkan-drivers
+```
+
+Start it with `./VHI.x86_64`. `./add-to-menu.sh` adds it with its icon to your applications menu.
+
+VHI doesn't keep the screen on under Linux, so turn off the screen saver for a long session. On a Mac and on Windows the
+screen stays on while VHI runs.
 
 ## See a hand move
 
-Out of the box both hands sit at rest - VHI is *waiting* for input. Two quick
-ways to get motion:
+When the window opens, both hands are at rest. VHI is waiting for input. Three ways to move them:
 
-=== "Keyboard (control hand)"
+=== "Keyboard (left hand)"
 
-    With the window focused, the **control hand** responds to:
+    Click the window, then:
 
-    | Key | Action |
+    | Key | Does |
     |---|---|
-    | :material-arrow-left: / :material-arrow-right: | cycle the selected movement (wraps around at both ends) |
-    | :material-arrow-down: | start the movement |
-    | :material-arrow-up: | stop, return to rest |
-    | ++space++ | freeze / unfreeze at the current pose |
+    | :material-arrow-left: / :material-arrow-right: | choose a movement; after the last comes the first |
+    | :material-arrow-down: | start it: close, hold, open, rest, and again |
+    | :material-arrow-up: | stop, back to rest |
+    | ++space++ | freeze the hand where it is, or let it go again |
+    | ++b++ | blue or dark background |
+    | ++s++ | open or close the [settings](reference/configuration.md#in-the-window): speed, hold, rest and smoothing |
 
-    Cycling is the keyboard equivalent of a discrete DOF - both pick a movement by
-    name from the same `available_movements` list. The programmatic path is a discrete
-    control, commanded by name (see [gRPC control](concepts/grpc-control.md)).
+    While MyoGestic records, the keys for the hand and the settings do nothing.
 
-=== "LSL stream (predicted hand)"
+=== "LSL (right hand)"
 
-    Publish the nine `vhi.prediction.*` streams - one per DOF, one channel each -
-    and the **predicted hand** follows them:
+    From a copy of this repository, with [uv](https://docs.astral.sh/uv/) installed:
 
     ```bash
-    python tests/test_lsl_sender.py
+    uv run --group test python tests/test_lsl_sender.py
     ```
 
-    A real client publishes only the DOFs it drives; this script publishes all nine
-    so the patterns have a whole hand to animate. See
-    [LSL streams](concepts/lsl-streams.md) for the names.
+    It publishes the nine `vhi.prediction.*` streams, one per degree of freedom, and the right hand follows them. A real
+    program publishes only the ones it drives. See [LSL streams](concepts/lsl-streams.md) for the names.
 
-=== "gRPC (control hand)"
+=== "gRPC (left hand)"
 
-    Command the control hand by name. VHI declares `vhi.control.gesture` as a
-    discrete control, so you map a name of your own onto it and select a state:
+    Command the control hand by name. VHI declares `vhi.control.gesture` as a discrete control, so you map a name of your
+    own onto it and select a state:
 
     ```python
     from myogestic.controls import ControlBus, load_control_map, resolve
@@ -90,15 +97,14 @@ ways to get motion:
         client.capabilities(),          # needs VHI running
     )
     bus = ControlBus(controls, targets=[RemoteTarget(client=client, interface=vhi)])
-    bus.select("gesture", "Fist")       # control hand snaps to the Fist pose
+    bus.select("gesture", "Fist")       # the control hand makes a fist and holds it
     ```
 
-    The states come from VHI's own manifest, so `"Fist"` is a name it reported rather
-    than one hard-coded here. See
+    The states come from VHI's own manifest, so `"Fist"` is a name it reported. See
     [Drive VHI from MyoGestic](how-to/drive-from-myogestic.md).
 
 ## Next steps
 
-- Understand the moving parts → [Concepts](concepts/index.md)
-- Wire it to MyoGestic → [Drive VHI from MyoGestic](how-to/drive-from-myogestic.md)
-- Ship a build → [Build and export](how-to/build-and-export.md)
+- Understand the parts → [Concepts](concepts/index.md)
+- Connect it to MyoGestic → [Drive VHI from MyoGestic](how-to/drive-from-myogestic.md)
+- Build it yourself → [Build](how-to/build-and-export.md)

@@ -2,40 +2,22 @@
 
 Common failures and what they mean.
 
-## The gRPC server didn't start
+## VHI ends at once, or doesn't start
 
-**Symptom** - no `✅ gRPC control server listening on 127.0.0.1:50051` line;
-instead a `FileNotFoundException` for `Microsoft.AspNetCore…` or a Kestrel
-error.
+Start it from a terminal: it says why.
 
-VHI's gRPC server needs the ASP.NET Core shared framework, which Godot's host
-doesn't probe by default - `src/SharedFrameworkAssemblyLoader.cs` is the
-workaround. Check that file still exists and its `[ModuleInitializer]` is
-intact. Also confirm a .NET runtime is installed and discoverable.
+| It says | Do |
+|---|---|
+| `Port 50051 is taken. Is another Virtual Hand Interface running?` | Close the other one. If you see none, look for it: `lsof -nP -iTCP:50051` on a Mac or Linux, `netstat -ano` with `50051` on Windows. |
+| `hand.bin is missing. It belongs beside the program.` (or `logo.png`) | Unpack the release file again and keep its files together. |
+| `LSL settings: can't use …` | The file that `VHI_LSLAPICFG` names is missing or empty. Without a file name, VHI couldn't write to the folder for temporary files. |
+| `The window can't be opened. Is there a screen?` | VHI needs a desktop. Over SSH there is none. |
+| `VHI_Control can't be published. Are too many LSL streams open?` | Close programs that publish LSL streams. |
+| `error while loading shared libraries` (Linux) | Install the [packages](getting-started.md#linux). |
+| `GLIBC_2.38 not found` (Linux) | The system is older than Ubuntu 24.04. |
 
-## Exported app opens but nothing works
-
-**Symptom** - the exported macOS `.app` runs, the window appears, but the
-hands don't respond, the gRPC server never starts, and there's no console
-output.
-
-The macOS export is ad-hoc signed *with the hardened runtime*, which breaks
-Godot's embedded .NET host. Re-sign without it:
-
-```bash
-codesign --force --deep --sign - VHI.app
-```
-
-Full detail in [Build and export](how-to/build-and-export.md).
-
-## Export fails before it starts
-
-**Symptom** - `godot --headless --export-release` fails with a
-`System.Runtime` / `GodotTools` assembly-load error.
-
-The export needs an active **.NET 8 SDK**. If your default `dotnet` is a newer
-major version, pin .NET 8 with a `global.json` - see
-[Build and export](how-to/build-and-export.md#prerequisite-a-net-8-sdk).
+On a Mac, "VHI is damaged" or "can't be opened" means that macOS blocks a program from the
+internet: [allow it once](getting-started.md#mac).
 
 ## The control hand ignores a discrete DOF
 
@@ -43,9 +25,8 @@ major version, pin .NET 8 with a `global.json` - see
 
 Read the reason in `ControlAck.rejected["vhi.control.gesture"]`:
 
-- *"no movement matches state …"* - the name isn't in the current movement set. Call
-  `GetRecordingSessionState` and use a name from `available_movements`; remember the
-  set depends on `Mode` (`AI` vs `Classifier`).
+- *"no movement matches state …"* - there is no such [movement](concepts/movements.md).
+  Call `GetRecordingSessionState` and use a name from `available_movements`.
 - *"a control-pose stream is driving the control hand"* - something is publishing at
   least one `vhi.control.pose.*` stream, and a stream and a movement cannot both own the
   bones. **Any one of the nine is enough**, so look for all of them, not just the one you
@@ -64,25 +45,17 @@ Read the reason in `ControlAck.rejected["vhi.control.gesture"]`:
   `tests/test_all_streams.py`.
 - Stream names are case-sensitive and matched exactly. A typo is not an error anywhere:
   VHI simply goes on looking for a name nobody publishes.
-- Look for the `✅ Connected to LSL inlet: <name>` line per DOF. If a name resolved but
-  no such line appeared, look for the `❌` beside it — see the next section.
+- The window says "No signal yet" as long as no prediction arrives, and the hand is faded.
+- The stream must be exactly **one channel** wide — see the next section.
+- The stream must be on the same computer, or VHI started with
+  [`--peer`](reference/configuration.md#options).
 
-## VHI found the stream and refused to open it
+## A stream with the right name is ignored
 
-**Symptom** — an `❌ … is published N channels wide` line instead of the `✅ Connected to
-LSL inlet:` one:
-
-```text
-❌ vhi.prediction.index is published 9 channels wide, and this contract is one address
-per stream, one float32 channel. Not opening it — publish one stream per DOF, named for
-the address.
-```
-
-Your producer is publishing the old whole-pose frame under a per-DOF address. VHI resolves
-by name and then checks the width, and a stream that is not exactly one channel is never
-opened — it is not read at channel 0 and its extra channels are not ignored, because
-element zero of a nine-channel pose is the *thumb*, and tolerating it would render the
-thumb's value on every DOF with nothing anywhere saying so.
+VHI only opens streams that are exactly one channel wide. A producer that still publishes
+the old nine-channel pose under the address of one DOF moves nothing. VHI doesn't read
+channel 0 of it instead, because element zero of a nine-channel pose is the *thumb*, and
+every DOF would show the thumb's value.
 
 Publish one single-channel `float32` outlet per DOF, named for that DOF's address. See
 [Stream a custom pose](how-to/stream-a-custom-pose.md) for a minimal producer.
@@ -116,13 +89,25 @@ one DOF pinned. Kill old producers before measuring anything.
 
 ## No LSL streams found at all
 
-- Confirm the producer is running and on the same machine/subnet.
-- Check the stream **name** matches an address VHI exports — read the address off
-  `GetControlManifest` rather than typing it. There is no configurable inlet name any
-  more, and no separate stream name in the manifest either; the address *is* the name.
-- LSL uses multicast for discovery - a restrictive firewall or VPN can block
-  it. VHI runs one resolve every ~5 s covering every name still missing (never one per
-  DOF), so starting the producer late is fine once discovery works.
+- Is the producer running, and on the same computer? VHI doesn't search the network. For a
+  producer on another computer, start VHI with [`--peer COMPUTER`](reference/configuration.md#options).
+- With `--peer`: both computers' firewalls must let TCP and UDP through on ports 16572 to
+  16604.
+- Does the stream's **name** match an address VHI exports? Read the address off
+  `GetControlManifest` rather than typing it.
+- Did you just start the producer? VHI looks again every 5 s while a gRPC client such as
+  MyoGestic is connected, and otherwise at least every 30 s.
+
+## MyoGestic finds only one of `VHI_Control` and `VHI_Predict`
+
+A firewall on this computer drops the broadcasts that LSL searches with. `ufw` on Ubuntu
+does when it is turned on. Tell MyoGestic to ask this computer directly: put this into
+`~/lsl_api.cfg` and start it again.
+
+```ini
+[lab]
+KnownPeers = {127.0.0.1}
+```
 
 ## The control hand cycles when you wanted it held (or vice versa)
 
@@ -135,14 +120,17 @@ Two different RPCs, deliberately:
 
 See [held state, or a swept trajectory](concepts/control-hand-drivers.md#held-state-or-a-swept-trajectory).
 
-## The hand looks mirrored / wrong-handed
+## The wrist moves differently than before
 
-Chirality (left/right mirroring) is exposed as a control-panel toggle, but the
-implementation is **currently disabled** and there is no chirality RPC. Both hands
-use the left-hand FBX by default.
+Since 3.0, wrist abduction tilts the hand and rotation turns it about its long axis, as the
+names say. Up to 2.1 the two were swapped. Don't mix recordings from before and after: see
+[Upgrading to VHI 3.0](upgrading-to-v3.md).
 
-## C# build errors
+## Both hands are left hands
 
-- Run `dotnet restore` first.
-- Confirm a **.NET 8 SDK** is available - the project targets `net8.0`.
-- Use the **.NET build of Godot 4.6**, not the standard build.
+Yes. There is no right hand and no setting for it.
+
+## The grey thumb has a ragged edge
+
+In a streamed fist the thumb sinks into the index finger, and there the drawing can't tell
+exactly which is in front. Only the picture is affected, no value.

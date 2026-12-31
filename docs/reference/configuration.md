@@ -1,65 +1,79 @@
 # Configuration
 
-VHI's configurable properties are Godot `[Export]` fields - editable in the
-Inspector per node, and persisted in the scene. This page lists them all, by
-node.
+Speed, times, smoothing and background are chosen in [the window](#in-the-window). For the rest there are options and one
+variable.
 
-## `LSLCommunicationController`
+## Options
 
-LSL inlets and outlets - see [LSL streams](lsl-reference.md).
+| Option | Does |
+|---|---|
+| `--peer COMPUTER` | Looks for pose streams on that computer instead of this one. A name or an IPv4 address. |
+| `--pictures DIR` | Saves pictures of the window into an existing folder and ends. For the tests; opens no window. |
 
-| Field | Type | Default | Purpose |
+On a Mac:
+
+```bash
+"VHI.app/Contents/MacOS/Virtual Hand Interface" --peer 192.168.0.20
+```
+
+`--peer` is about LSL only. The [gRPC calls](grpc-api.md) are answered on the same computer and nowhere else. Both
+computers' firewalls must let TCP and UDP through on ports 16572 to 16604, or VHI finds nothing.
+
+## Environment
+
+| Variable | Does |
+|---|---|
+| `VHI_LSLAPICFG` | Path of a liblsl settings file to use instead of VHI's own. See [where VHI looks](../concepts/lsl-streams.md#where-vhi-looks). |
+
+VHI ends with an error if the file is missing or empty. It can't tell whether the contents are right: from a broken file
+liblsl silently takes its own defaults, and those search the whole network.
+
+`LSLAPICFG` doesn't reach VHI. MyoGestic sets it for itself, and a program it starts would inherit it.
+
+## In the window
+
+++s++ opens the settings and closes them. Change them with the mouse. The left and right arrow keys move the slider that
+was used last by one step.
+
+| What | Default | In the window | Over gRPC |
 |---|---|---|---|
-| `ControlOutletName` | `string` | `VHI_Control` | Outlet name for the control-hand pose read-back. |
-| `PredictedOutletName` | `string` | `VHI_Predict` | Outlet name for the predicted-hand pose read-back. |
-| `ExpectedChannels` | `int` | `9` | Channel count of the two **outlets**. The inlets are one channel each, not configurable, and a wider inbound stream is [refused rather than truncated](lsl-reference.md#a-stream-that-is-not-one-channel-wide-is-never-opened). |
-| `PredictionStaleAfterSeconds` | `float` | `5.0` | Silence after which a prediction DOF's inlet is assumed dead and dropped. Per DOF, on its own clock. |
-| `ControlPoseStaleAfterSeconds` | `float` | `5.0` | Silence after which a control-pose DOF's inlet counts as gone: it is dropped, and stops counting toward the control hand being stream-driven. When the last one goes, the hand [returns to its own movements](../concepts/control-hand-drivers.md). |
+| **Speed**: movements per second. Closing takes 1 / this, and so does opening | 0.5 Hz | 0.05 to 2 Hz | `StartRecordingTrajectory`, `frequency_hz` |
+| **Hold**: time held closed | 1 s | 0 to 10 s | the same, `hold_time_s` |
+| **Rest**: time at rest | 1 s | 0 to 10 s | the same, `rest_time_s` |
+| **Smoothing** of the predicted hand | off | on or off | `SetPresentation`, `blend` |
+| **Delay** of the smoothing | 0.2 s | 0.05 to 1 s | the same, `blend_speed`, which is 1 / this |
+| Background, blue or dark | blue | ++b++ | - |
 
-!!! note "The inlet names are not configurable"
-    There is no `PredictionStreamName` or `ControlPoseStreamName` field any more. Each
-    DOF's inlet is named for that DOF's address — the same name `GetControlManifest`
-    publishes — so renaming one on this side would only make the manifest lie. There is
-    nothing to rename on the manifest side either: a capability carries an address and no
-    separate stream name, because the address *is* the name. See
-    [LSL streams](lsl-reference.md#inlets-consumed-by-vhi).
+VHI remembers what is chosen in the window, in the folder `vhi` in `~/.config`, on Windows in `%APPDATA%`. The settings
+are in `settings.json`; without that file the defaults come back.
 
-## `GrpcControlServer`
+A program can set the same values over gRPC. They count until somebody changes them again or VHI ends, and VHI doesn't
+remember them. While MyoGestic records, the settings can't be opened.
 
-The in-process [gRPC server](../concepts/grpc-control.md).
+!!! warning "The settings also count for recordings"
+    `StartRecordingTrajectory` leaves a time alone if it gets a negative number, and the frequency if it gets 0 or less.
+    MyoGestic's `start_trajectory` sends exactly that unless it is given times. Then the speed, hold and rest chosen in the
+    window count, also those from last week. For the same recording every time, give all three.
 
-| Field | Type | Default | Purpose |
-|---|---|---|---|
-| `GrpcPort` | `int` | `50051` | TCP port the `VhiControl` server listens on (`127.0.0.1`). |
+!!! warning "Smoothing changes what is recorded"
+    `VHI_Predict` carries the hand as it is shown, so with smoothing on it is calmer and later than the model's output. The
+    window then says "Live, smoothed".
 
-## `ControlHandSkeleton`
+## Fixed
 
-The [control hand](../concepts/hands.md).
+| | |
+|---|---|
+| gRPC | `127.0.0.1:50051`, without encryption |
+| Outlets | `VHI_Control` and `VHI_Predict`, nine channels, 60 Hz |
+| Inlets | one channel each, [named for their address](lsl-reference.md#inlets-consumed-by-vhi) |
+| A stream counts as gone after | 5 s without a sample |
 
-| Field | Type | Default | Purpose |
-|---|---|---|---|
-| `ConfigFilePath` | `string` | `user://movements.toml` | Path to the [movement-pose TOML](../how-to/add-a-custom-movement.md). |
-| `Frequency` | `float` | `0.5` | Movement cycles per second (the `closing`/`opening` interpolation speed). |
-| `HoldTime` | `float` | `1.0` | Seconds held at max flexion in the cycle. |
-| `RestTime` | `float` | `1.0` | Seconds held at rest in the cycle. |
+## Exit codes
 
-There is no driver-mode field. What drives the control hand is decided by whether a
-control-pose stream is arriving — see
-[What drives the control hand](../concepts/control-hand-drivers.md).
+| Code | Means |
+|---|---|
+| 0 | the window was closed, or somebody asked the program to stop |
+| 1 | the port is taken, or the outlets can't be published |
+| 2 | wrong options, a missing file, or no screen |
 
-## `PredictedHandSkeleton`
-
-The [predicted hand](../concepts/hands.md).
-
-| Field | Type | Default | Purpose |
-|---|---|---|---|
-| `EnableSmoothing` | `bool` | `false` | Spherically interpolate toward the incoming pose instead of snapping. |
-| `SmoothingSpeed` | `float` | `5.0` | Interpolation speed when `EnableSmoothing` is on. |
-
-!!! tip "Set at runtime, too"
-    `Frequency`, `HoldTime`, `RestTime` and smoothing can also be changed live
-    from the in-app control panel. Over gRPC, `SetPresentation` sets the blending;
-    the three timing values are set by `StartRecordingTrajectory`, which takes
-    `frequency_hz`, `hold_time_s` and `rest_time_s` and leaves any of them alone when
-    passed a non-positive (or, for the two times, negative) value. There is no
-    standalone `SetSpeed` RPC.
+The reason is on standard error, so it shows only if VHI was started from a terminal or by MyoGestic.

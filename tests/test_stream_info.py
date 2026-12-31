@@ -3,6 +3,12 @@
 Test script to display LSL stream metadata (descriptions and JSON schemas).
 """
 
+import os
+import pathlib
+
+# Search on this computer only, like VHI. See docs/concepts/lsl-streams.md.
+os.environ.setdefault("LSLAPICFG", str(pathlib.Path(__file__).with_name("lsl_api.cfg")))
+
 try:
     from pylsl import resolve_byprop
     print("✅ pylsl imported successfully\n")

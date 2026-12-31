@@ -1,158 +1,79 @@
-# Build and export
+# Build
 
-Building VHI's C# needs a **.NET 8 SDK** (below). Producing a **standalone export**
-has two further gotchas — all three are covered here.
+VHI is written in [Blood](https://github.com/anomalyco/blood), version **0.0.28**. Blood is young and a newer version may
+not build VHI, so take exactly this one. Everything is in the folder `blood/`.
 
-## Prerequisite: a .NET 8 SDK
+## What you need
 
-VHI targets `net8.0`, and `global.json` **is already committed** pinning that:
+| | |
+|---|---|
+| All | [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) at `~/.blood/bin/blood`, or its path in `$BLOOD` |
+| Mac | the Xcode command line tools |
+| Linux | Clang **19** or newer (`BLOOD_CC=clang-19`), `patchelf`, `unzip`, and wgpu-native from `sudo blood/lib/fetch-wgpu.sh` |
+| Windows | Visual Studio's C++ build tools, LLVM (for `clang` and `llvm-dlltool`) and Git Bash |
 
-```json
-{
-  "sdk": { "version": "8.0.0", "rollForward": "latestFeature" }
-}
-```
-
-`latestFeature` rolls forward within the `8.0.x` feature band only — deliberately, so
-the build cannot drift onto a newer major without someone deciding to. You do not need
-to create this file, and you should not edit it.
-
-The consequence is worth being explicit about: **a machine with only a newer SDK cannot
-build this project at all** — not just the export. `dotnet build` fails during SDK
-resolution, before compiling anything:
-
-```
-A compatible .NET SDK was not found.
-Requested SDK version: 8.0.0
-global.json file: …/Virtual-Hand-Interface/global.json
-```
-
-### Installing .NET 8 side by side
-
-Install it *alongside* whatever you already have rather than relaxing the pin. The
-official installer places a self-contained SDK under `~/.dotnet` and needs no
-administrator rights:
+On Ubuntu 24.04, the packages are:
 
 ```bash
-curl -fsSL https://dot.net/v1/dotnet-install.sh -o dotnet-install.sh
-bash dotnet-install.sh --channel 8.0          # installs into ~/.dotnet
+sudo apt install clang-19 curl unzip patchelf libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+    libharfbuzz-dev libfontconfig-dev libfreetype-dev mesa-vulkan-drivers
 ```
 
-`~/.dotnet` is not added to `PATH`, so invoke that muxer explicitly — a `dotnet` from a
-package manager resolves only its own SDKs and will still fail:
+## Build and test
 
 ```bash
-export DOTNET_ROOT="$HOME/.dotnet"
-"$HOME/.dotnet/dotnet" --version                        # → 8.0.x, run inside the repo
-"$HOME/.dotnet/dotnet" build VHI_godot.csproj           # compile without the editor
+blood/lib/fetch.sh osx-arm64      # once: liblsl. linux-x64 or win-x64 on the others
+blood/test.sh                     # the unit tests
+blood/build.sh                    # the release file for this system, into blood/dist/
 ```
 
-Verify by running `dotnet --version` **inside the repo**: it should report an `8.0.x`,
-because that is `global.json` being honoured. Outside the repo the same command may
-legitimately report something newer.
-
-!!! warning "Do not relax the pin to work around a missing SDK"
-    Setting `rollForward: latestMajor` makes the build succeed on a newer SDK, and it
-    will appear to work. It also changes the toolchain for everyone and for CI, where
-    `.github/workflows/release.yml` provisions `8.0.x` explicitly. A newer compiler also
-    reports different diagnostics — building under the pinned SDK caught a
-    partially-documented parameter list that a newer one had let through silently.
-
-    Install the SDK the project asks for instead.
-
-## Export
-
-`export_presets.cfg` defines presets for **macOS**, **Windows Desktop**,
-**Linux** and **Android** - pass the preset name exactly:
+A program can only be built on the system it is for. `build.sh` leaves the unpacked program next to the release file, so
+MyoGestic can start it:
 
 ```bash
-godot --headless --export-release "macOS"           VHI.app
-godot --headless --export-release "Windows Desktop" VHI.exe
-godot --headless --export-release "Linux"           VHI.x86_64
+export VHI_PATH=$PWD/blood/dist            # on Linux blood/dist/linux, on Windows blood/dist/windows
 ```
 
-A working export bundles the .NET runtime, all managed assemblies, **and the
-ASP.NET Core shared framework** (Kestrel, the `Microsoft.Extensions.*` and
-`Microsoft.AspNetCore.*` assemblies) that VHI's [gRPC server](../concepts/grpc-control.md)
-needs.
-
-## Godot runs the *system* `dotnet`, not the one on your `PATH`
-
-On macOS the exporter looks for `/usr/local/share/dotnet/dotnet` before anything on
-`PATH`, and that muxer only sees the SDKs installed under its own root. With a .NET 8 SDK
-in `~/.dotnet` and a newer one in `/usr/local/share/dotnet`, the export reports
-`dotnet publish exited with code: 155` and produces a bundle with **no**
-`data_VHI_godot_macos_*` folders, so the app opens with no C# running (2026-09-12).
-
-Two ways out. Install the .NET 8 SDK into the system root as well
-(`sudo bash dotnet-install.sh --channel 8.0 --install-dir /usr/local/share/dotnet`), or
-publish by hand and assemble the bundle yourself, which is exactly what the exporter does:
+The other tests drive the finished program from outside, over gRPC and LSL. They open its window and need port 50051:
 
 ```bash
-export DOTNET_ROOT="$HOME/.dotnet" PATH="$HOME/.dotnet:$PATH"
-for rid in osx-arm64 osx-x64; do
-  dotnet publish VHI_godot.csproj -c ExportRelease -r $rid --self-contained \
-    -p:GodotTargetPlatform=macos -p:DebugType=None -p:DebugSymbols=false -o /tmp/pub-$rid
-done
-cp -R /tmp/pub-osx-arm64 VHI.app/Contents/Resources/data_VHI_godot_macos_arm64
-cp -R /tmp/pub-osx-x64   VHI.app/Contents/Resources/data_VHI_godot_macos_x86_64
+export VHI_BIN="$PWD/blood/dist/VHI.app/Contents/MacOS/Virtual Hand Interface"    # or VHI.x86_64, VHI.exe
+uv run --group test pytest tests/test_v2_contract.py tests/test_blood.py tests/test_blood_process.py
 ```
 
-then re-sign as below.
-
-## macOS: re-sign without the hardened runtime
-
-This is the one that bites. Godot ad-hoc-signs the macOS `.app` **with the
-hardened runtime enabled**. Under the hardened runtime, Godot's *embedded*
-.NET host fails to bring up the runtime - silently. The window opens, the
-Godot engine runs, but **no C# executes**: no gRPC server, no hand logic, no
-output.
-
-The fix is to re-sign the bundle ad-hoc **without** the hardened runtime:
+And this compares the hands with the pictures in `tests/pictures/`, which the Godot version drew:
 
 ```bash
-codesign --force --deep --sign - VHI.app
+mkdir -p /tmp/hands && "$VHI_BIN" --pictures /tmp/hands
+uv run --no-project --with pillow --with numpy python tests/pictures.py /tmp/hands     # on Linux add --inside
 ```
 
-After that the exported app's .NET side starts normally - the gRPC server
-comes up and the hands work. Verify by checking the signature flags went from
-`adhoc,runtime` to just `adhoc`:
+## Release
+
+MyoGestic installs the latest release, so everybody gets it at once. Therefore:
+
+1. Set the version in `blood/package.blood` and in `blood/service.blood`, which tells clients, and the date in
+   `CHANGELOG.md`.
+2. Push the branch and start `.github/workflows/release.yml` by hand on it (*Actions → Release → Run workflow*). It builds
+   the three files, compares the hands that each one draws with the saved pictures, and runs the other tests on Linux. It
+   makes no release.
+3. Take the Mac and Windows files from that run and try them on a real screen. On Windows also run the tests above that
+   drive the program. Then correct [what was tested](../getting-started.md#install).
+4. Push the tag `v…` on the branch. The same workflow then makes a **draft** with the text from `CHANGELOG.md`.
+5. Merge into `main` with a merge commit, so that the tag is part of it, and publish the draft right away. The merge
+   updates this website, and its download buttons lead to the latest release.
+
+The Mac app is not signed by a registered developer, so macOS asks people to
+[allow it once](../getting-started.md#mac).
+
+## The hand and the icon
+
+`blood/hand.bin` is the hand model and `blood/icon.*` the icon. Both are in the repository already.
+`tools/hand/README.md` and `tools/icon/make.py` say how they are made.
+
+## This site
 
 ```bash
-codesign -dv VHI.app 2>&1 | grep flags
+uv run --group docs properdocs serve      # live at http://127.0.0.1:8000
+uv run --group docs properdocs build --strict
 ```
-
-!!! note "For real distribution"
-    Ad-hoc re-signing is fine for lab machines. To hand the build to other
-    people without Gatekeeper friction, sign *all* nested code with a
-    Developer ID certificate and notarize the app - the hardened-runtime
-    incompatibility is specifically with *ad-hoc* signing.
-
-## Why this happens
-
-Godot doesn't bundle a .NET runtime - it loads one through its own managed
-host, which doesn't follow the standard .NET shared-framework probing rules
-([godotengine/godot#112701](https://github.com/godotengine/godot/issues/112701)).
-VHI works around the *loading* with
-[`SharedFrameworkAssemblyLoader`](../concepts/architecture.md#the-net-hosting-workaround);
-the hardened-runtime *signing* incompatibility is a separate, macOS-specific
-issue on top of that.
-
-## Building the docs site (CI)
-
-The docs site has one prerequisite a fresh checkout has to satisfy: the
-[C# API reference](../reference/api/index.md) is generated from the compiled
-assembly at build time and the `docs/reference/api/` tree is gitignored, so
-`properdocs build` will fail until it exists. The full sequence:
-
-```bash
-dotnet tool restore                  # installs DefaultDocumentation.Console
-./tools/gen_api_docs.sh              # builds the assembly, regenerates the API md
-uv run --group docs properdocs build # the docs site itself
-```
-
-A CI runner needs the **.NET 8 SDK** (as for export), `uv`, and Python 3
-(used by the API-doc post-process scripts under `tools/`). For local
-authoring `uv run --group docs properdocs serve` watches `docs/` and the
-generated API tree both - re-run `./tools/gen_api_docs.sh` whenever a `///`
-comment in `src/` or a comment in `proto/remote_control.proto` changes.

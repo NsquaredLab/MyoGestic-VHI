@@ -1,0 +1,176 @@
+/// The window, its files, and the option that saves pictures of it.
+namespace vhi
+
+extern service Mac {
+    @target(os: "macos") fn setup(host: u64) -> u32 = "vhi_mac_setup"
+}
+
+extern service Win {
+    @target(os: "windows") fn awake(flags: u32) -> u32 = "SetThreadExecutionState"
+}
+
+/// Keeps the screen on for as long as this thread lives: until told otherwise, the screen and the
+/// computer are needed. 0 if Windows refuses.
+fn stay_awake() -> u32 needs { Win } { Win.awake(0x8000_0003) }
+
+/// A file beside the program, or in the Mac app's Resources.
+fn beside(name: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.NotFound } {
+    let os = std.path.host_flavor()
+    let here = std.path.parent_in(os, std.sys.Process.self_path()?)?
+    std.sys.Fs.read(std.path.join_in(os, here, name)) catch { _ => std.sys.Fs.read("$here/../Resources/$name")? }
+}
+
+pub fn load_model() -> Model needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.NotFound } {
+    let file = beside("hand.bin") catch { _ => { std.sys.Stdio.eprintln("hand.bin is missing. It belongs beside the program."); fail std.NotFound {} } }
+    Model.load(file.view_of()) catch { _ => { std.sys.Stdio.eprintln("hand.bin is damaged. Please install VHI again."); fail std.NotFound {} } }
+}
+
+fn on(mut p: Picture, move m: Msg, move c: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match m {
+        .Press { key } => p.pressed.push(key),
+        .Background => { p.dark = !p.dark },
+        .Open => { p.open = !p.open },
+        .Turn { what, to } => p.turned.push((what, to)),
+        .Reset => for w in SETTINGS { p.turned.push((w, Settings {}.of(w))) },
+    }
+    c
+}
+
+/// Blood's window and scene, and the picture in them.
+pub struct Screen { window: ui.Window, scene: ui.Scene<Msg>, picture: Picture, events: buf<ui.engine.HostEvent> }
+
+pub fn Screen.open(w: f32, h: f32, mode: ui.SurfaceMode) -> Screen needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.NotFound } {
+    let png = beside("logo.png") catch { _ => { std.sys.Stdio.eprintln("logo.png is missing. It belongs beside the program."); fail std.NotFound {} } }
+    let logo = image.decode(png.view_of(), image.Caps.default()) catch { _ => { std.sys.Stdio.eprintln("logo.png is damaged. Please install VHI again."); fail std.NotFound {} } }
+    let window = ui.Window.open(w, h, "Virtual Hand Interface", .Light, mode)
+    let picture = Picture.new()
+    picture.logo = window.upload_image(logo.pixels.view_of(), logo.w.to_u64(), logo.h.to_u64())
+    let none = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    Screen { window, scene: ui.Scene.open<Msg>(64, w, h), picture, events: std.buf.filled<ui.engine.HostEvent>(32, none) }
+}
+
+/// Handles what the window reports, for at most `ms`. False once it is closed.
+pub fn Screen.poll(mut s: Screen, ms: u64) -> bool needs { ui.WindowHost } {
+    let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut s.events, 0, 32)
+    s.window.poll_inputs_with(ms, mut into, mut s.scene, mut s.picture, ui.OutlineText {}, draw, on) && !s.scene.quit
+}
+
+/// Draws if something changed. True if it did.
+pub fn Screen.show(mut s: Screen) -> bool needs { ui.WindowHost } {
+    let kind = s.scene.step_host_with(s.picture, mut s.window, draw)
+    s.picture.place(mut s.window)
+    let waits = !(kind is .Idle) || s.window.has_pending_submit()
+    if waits { let _ = s.window.present(mut s.scene, kind, s.scene.wants_frame()) }
+    waits
+}
+
+/// Where the background and the settings are kept.
+pub fn choice() -> Option<str> needs { std.sys.Env } {
+    let .Some(dir) = std.sys.config_dir() else { return .None }
+    .Some("$dir/vhi")
+}
+
+/// Runs the window until it is closed, a signal comes or the clock stops. Returns the exit code.
+pub fn show(m: Model, board: std.sync.Mutex<Board>, watcher: std.sys.SignalWatcher, kept: Option<str>, move mine: Settings) -> u8 needs { ui.WindowHost, Mac, Win, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Signals } {
+    // No window for a program that ends at once because its port is taken.
+    if !served(board) { return 0 }
+    let s = Screen.open(1280.0, 720.0, ui.SurfaceMode.Standard { min_w_pt: 640.0, min_h_pt: 360.0 }) catch { _ => return 2 }
+    if std.os.target() is .Windows { let _ = stay_awake() }
+    if !s.window.is_open() { std.sys.Stdio.eprintln("The window can't be opened. Is there a screen?"); return 2 }
+    if kept is .Some(dir) { s.picture.dark = (try { std.sys.Fs.read("$dir/dark")? }) is .Ok(_) }
+    let dark = s.picture.dark
+    // Only what somebody chose here is saved, not what MyoGestic set.
+    let (saved, due) = (mine, 0u64)
+    let ready = false
+    while s.poll(16) {
+        let signal = std.sys.Signals.wait(watcher, .Some(0)) catch { _ => .None }
+        if signal is .Some(_) { break }
+        let keys = std.mem.replace(mut s.picture.pressed, [])
+        let turned = std.mem.replace(mut s.picture.turned, [])
+        let now = std.sys.Clock.now()
+        for (w, to) in turned { mine = mine.with(w, to); due = now + 500_000_000 }
+        let (stop, what) = board.with { mut b => { for k in keys { b.keys.push(k) }; for t in turned { b.turned.push(t) }; (b.stop, b.shown.clone()) } }
+        if stop { break }
+        // Once the slider rests, not at every step of it.
+        if mine != saved && now >= due { save(kept, mine); saved = mine }
+        if s.picture.dark != dark {
+            dark = s.picture.dark
+            if kept is .Some(dir) { keep(dir, dark) ?? () }
+        }
+        let size = s.scene.vp()
+        what.w = size.w
+        what.h = size.h
+        what.dark = dark
+        if s.picture.update(m, what) { s.scene.invalidate() }
+        let _ = s.show()
+        if std.os.target() is .MacOs { if !ready { ready = Mac.setup(s.window.core.host_handle()) == 1 } }
+    }
+    if mine != saved { save(kept, mine) }
+    s.window.close()
+    0
+}
+
+/// The settings of the last time, or the usual ones.
+pub fn last_settings(kept: Option<str>) -> Settings needs { std.sys.Fs } {
+    let .Some(dir) = kept else { return Settings {} }
+    Settings.read(std.sys.Fs.read_text("$dir/settings.json") ?? "")
+}
+
+/// Keeps the settings for the next start. Without a folder to write to they are gone then.
+fn save(kept: Option<str>, s: Settings) needs { std.sys.Fs } {
+    let .Some(dir) = kept else { return }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write("$dir/settings.json", std.bytes.of_str(s.written()))? }
+}
+
+/// Remembers the background: dark if the file `dark` exists.
+fn keep(dir: str, dark: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !dark { std.sys.Fs.remove("$dir/dark")?; return }
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write("$dir/dark", [])?
+}
+
+fn Screen.save(mut s: Screen, m: Model, move what: Shown, path: str) -> bool needs { ui.WindowHost } {
+    let _ = s.picture.update(m, what)
+    s.scene.invalidate()
+    let calm = 0u64
+    while calm < 5 {
+        let _ = s.poll(20)
+        calm = if s.show() { 0 } else { calm + 1 }
+    }
+    s.window.screenshot(path)
+}
+
+/// `--pictures DIR`: the poses the tests compare with Godot's, then the whole window as it looks in use.
+pub fn pictures(dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let m = load_model() catch { _ => return 2 }
+    let s = Screen.open(1280.0, 720.0, ui.SurfaceMode.Headless { scale: .Retina2x }) catch { _ => return 2 }
+    let ok = true
+    let poses: [(str, str, [f32; 9]); 4] = [
+        ("rest", "Rest", [0.0; 9])
+        ("fist", "Fist", [1.0, -1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+        ("pinch", "TwoFingerPinch", [0.7, 0.3, 0.65, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+        ("pointing", "Pointing", [1.0, -1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0])
+    ]
+    for (file, name, values) in poses {
+        let control = standard([0.0; 9])
+        for v in MOVEMENTS { if v.name == name { control = builtin(v, 1.0) } }
+        let what = Shown { control, predicted: standard(values), movement: name.clone(), state: "holding", done: [1.0, 0.6, 0.0, 0.0], live: true, w: 1280.0, h: 720.0 }
+        s.picture.plain = true
+        s.picture.last = .None
+        if !s.save(m, what.clone(), "$dir/$file.png") { ok = false }
+        if file != "pointing" {
+            if file == "rest" { what.state = "waiting"; what.done = [0.0; 4]; what.live = false }
+            if file == "fist" { what.session = true }
+            if file == "pinch" { what.settings = Settings { smoothing: true, ..Settings {} } }
+            s.picture.open = file == "pinch"
+            s.picture.plain = false
+            for (look, dark) in [("blue", false), ("dark", true)] {
+                let again = what.clone()
+                again.dark = dark
+                if !s.save(m, again, "$dir/window-$file-$look.png") { ok = false }
+            }
+        }
+    }
+    s.window.close()
+    if ok { 0 } else { std.sys.Stdio.eprintln("The pictures can't be written to $dir"); 2 }
+}

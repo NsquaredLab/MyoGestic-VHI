@@ -1,0 +1,213 @@
+/// The hand's bones, and the poses and movements that turn them.
+namespace vhi
+
+/// Three rows of four: a turn and a place.
+@derive(Copy) pub struct Mat { m: [f32; 12] }
+
+/// Degrees around X, Y and Z of the 16 bones, and of the thumb's metacarpal out of the palm.
+@derive(Copy, Eq) pub struct Pose { deg: [[f32; 3]; 16], palm: f32 }
+
+/// Where one of the nine values shows: `sign * deg[joint][axis]` are its degrees.
+pub struct Dof { name: str, joint: u64, axis: u64, sign: f32 }
+
+pub const DOFS: [Dof; 9] = [
+    Dof { name: "thumb.flexion", joint: 1, axis: 0, sign: 1.0 },
+    Dof { name: "thumb.abduction", joint: 1, axis: 2, sign: 1.0 },
+    Dof { name: "index", joint: 4, axis: 0, sign: 1.0 },
+    Dof { name: "middle", joint: 7, axis: 0, sign: 1.0 },
+    Dof { name: "ring", joint: 10, axis: 0, sign: 1.0 },
+    Dof { name: "little", joint: 13, axis: 0, sign: 1.0 },
+    Dof { name: "wrist.flexion", joint: 0, axis: 0, sign: 1.0 },
+    Dof { name: "wrist.abduction", joint: 0, axis: 1, sign: -1.0 },
+    Dof { name: "wrist.rotation", joint: 0, axis: 2, sign: 1.0 },
+]
+
+/// Degrees at standard +1: wrist, then thumb, index, middle, ring and pinky from the palm outwards.
+/// Joint 1's Y belongs to flexion: a thumb that flexes also turns towards the fingers.
+pub const AT_PLUS_ONE: [[f32; 3]; 16] = [
+    [30.0, -20.0, 179.0],
+    [45.0, 40.0, 30.0], [55.0, 0.0, -35.0], [80.0, 0.0, 0.0],
+    [85.0, 0.0, 0.0], [75.0, 0.0, 0.0], [60.0, 0.0, 0.0],
+    [85.0, 0.0, 0.0], [85.0, 0.0, 0.0], [60.0, 0.0, 0.0],
+    [85.0, 0.0, 0.0], [85.0, 0.0, 0.0], [60.0, 0.0, 0.0],
+    [85.0, 0.0, 0.0], [85.0, 0.0, 0.0], [60.0, 0.0, 0.0],
+]
+/// Degrees of the metacarpal at thumb abduction +1. Below 0 it stays at rest.
+const PALM: f32 = 45.0
+
+pub const BONE_NAMES: [str; 16] = [
+    "WaveBone_1", "WaveBone_3", "WaveBone_4", "WaveBone_5", "WaveBone_7", "WaveBone_8", "WaveBone_9", "WaveBone_12",
+    "WaveBone_13", "WaveBone_14", "WaveBone_17", "WaveBone_18", "WaveBone_19", "WaveBone_22", "WaveBone_23", "WaveBone_24",
+]
+/// The same bones in the model's own list, then the metacarpal, `WaveBone_2`.
+const JOINT: [u64; 16] = [2, 5, 6, 7, 9, 10, 11, 14, 15, 16, 19, 20, 21, 24, 25, 26]
+const META: u64 = 4
+
+/// A movement at its end, in degrees. `wrist` is flexion, abduction and rotation, with the signs of
+/// the nine values.
+pub struct Movement { name: str, wrist: [f32; 3], thumb: [[f32; 3]; 3], fingers: [f32; 12] }
+
+const STILL: [[f32; 3]; 3] = [[0.0; 3]; 3]
+const OPEN: [f32; 12] = [0.0; 12]
+const TUCKED: [[f32; 3]; 3] = [[45.0, 0.0, -30.0], [55.0, 0.0, 35.0], [80.0, 0.0, 0.0]]
+const PINCHING: [[f32; 3]; 3] = [[30.0, 0.0, -20.0], [40.0, 0.0, 20.0], [60.0, 0.0, 0.0]]
+
+pub const MOVEMENTS: [Movement; 17] = [
+    Movement { name: "Rest", wrist: [0.0; 3], thumb: STILL, fingers: OPEN },
+    Movement { name: "Thumb", wrist: [0.0; 3], thumb: [[45.0, 0.0, 0.0], [55.0, 0.0, 0.0], [0.0, 0.0, 0.0]], fingers: OPEN },
+    Movement { name: "Index", wrist: [0.0; 3], thumb: STILL, fingers: [85.0, 75.0, 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    Movement { name: "Middle", wrist: [0.0; 3], thumb: STILL, fingers: [0.0, 0.0, 0.0, 85.0, 85.0, 60.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    Movement { name: "Ring", wrist: [0.0; 3], thumb: STILL, fingers: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 85.0, 85.0, 60.0, 0.0, 0.0, 0.0] },
+    Movement { name: "Pinky", wrist: [0.0; 3], thumb: STILL, fingers: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 85.0, 85.0, 60.0] },
+    Movement { name: "Fist", wrist: [0.0; 3], thumb: TUCKED, fingers: [85.0, 75.0, 60.0, 85.0, 85.0, 60.0, 85.0, 85.0, 60.0, 85.0, 85.0, 60.0] },
+    Movement { name: "TwoFingerPinch", wrist: [0.0; 3], thumb: PINCHING, fingers: [60.0, 50.0, 40.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    Movement { name: "ThreeFingerPinch", wrist: [0.0; 3], thumb: PINCHING, fingers: [60.0, 50.0, 40.0, 60.0, 50.0, 40.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    Movement { name: "Pointing", wrist: [0.0; 3], thumb: TUCKED, fingers: [0.0, 0.0, 0.0, 85.0, 85.0, 60.0, 85.0, 85.0, 60.0, 85.0, 85.0, 60.0] },
+    Movement { name: "ThumbExtension", wrist: [0.0; 3], thumb: [[-30.0, 0.0, 0.0], [-20.0, 0.0, 0.0], [-10.0, 0.0, 0.0]], fingers: OPEN },
+    Movement { name: "IndexExtension", wrist: [0.0; 3], thumb: STILL, fingers: [-20.0, -15.0, -10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    Movement { name: "MiddleExtension", wrist: [0.0; 3], thumb: STILL, fingers: [0.0, 0.0, 0.0, -20.0, -15.0, -10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    Movement { name: "RingExtension", wrist: [0.0; 3], thumb: STILL, fingers: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -20.0, -15.0, -10.0, 0.0, 0.0, 0.0] },
+    Movement { name: "PinkyExtension", wrist: [0.0; 3], thumb: STILL, fingers: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -20.0, -15.0, -10.0] },
+    Movement { name: "WristUpDown", wrist: [-30.0, 0.0, 0.0], thumb: STILL, fingers: OPEN },
+    Movement { name: "WristLeftRight", wrist: [0.0, -20.0, 0.0], thumb: STILL, fingers: OPEN },
+]
+
+/// The pose of nine streamed values.
+pub fn standard(p: [f32; 9]) -> Pose {
+    let d = AT_PLUS_ONE
+    d[0] = [p[6] * d[0][0], p[7] * d[0][1], p[8] * d[0][2]]
+    for j in 1..4u64 { d[j] = [p[0] * d[j][0], p[0] * d[j][1], p[1] * d[j][2]] }
+    for j in 4..16u64 { d[j][0] = p[2 + (j - 4) / 3] * d[j][0] }
+    Pose { deg: d, palm: std.num.max<f32>(p[1], 0.0) * PALM }
+}
+
+/// A movement, `k` of the way from rest to its end.
+pub fn builtin(m: Movement, k: f32) -> Pose {
+    let d: [[f32; 3]; 16] = [[0.0; 3]; 16]
+    d[0] = [m.wrist[0] * k, 0.0 - m.wrist[1] * k, m.wrist[2] * k]
+    for j in 0..3u64 { d[j + 1] = [m.thumb[j][0] * k, m.thumb[j][1] * k, m.thumb[j][2] * k] }
+    for j in 0..12u64 { d[j + 4][0] = m.fingers[j] * k }
+    Pose { deg: d, palm: 0.0 }
+}
+
+/// The nine values that show this pose.
+pub fn published(p: Pose) -> [f32; 9] {
+    let out: [f32; 9] = [0.0; 9]
+    for i in 0..9u64 {
+        let (j, a) = (DOFS[i].joint, DOFS[i].axis)
+        out[i] = p.deg[j][a] / AT_PLUS_ONE[j][a]
+    }
+    out
+}
+
+/// Which bone a mesh corner hangs on, and the corner's place seen from that bone.
+@derive(Copy) pub struct Bind { bone: u64, pose: Mat }
+
+/// The left hand. `tools/hand/pack.py` describes the file.
+pub struct Model {
+    parent: Vec<u64>
+    rest: Vec<Mat>
+    binds: Vec<Bind>
+    vert: Vec<f32>
+    norm: Vec<f32>
+    joint: Vec<u64>
+    weight: Vec<f32>
+    edge: Vec<u64>
+    tri: Vec<u64>
+    next: Vec<u64>
+}
+
+fn u32_at(b: [u8], mut at: u64) -> u64 {
+    let v = std.bytes.load_u32_le(b, at)
+    at += 4
+    v.to_u64()
+}
+
+fn f32_at(b: [u8], mut at: u64) -> f32 { std.f32.from_bits(u32_at(b, mut at).to_u32()) }
+
+fn mat_at(b: [u8], mut at: u64) -> Mat {
+    let m: [f32; 12] = [0.0; 12]
+    for i in 0..12u64 { m[i] = f32_at(b, mut at) }
+    Mat { m }
+}
+
+pub fn Model.load(bytes: [u8]) -> Model fails { std.Malformed } {
+    if bytes.len() < 20 { fail std.Malformed { at: bytes.len() } }
+    let at = 0u64
+    let (bones, binds, verts) = (u32_at(bytes, mut at), u32_at(bytes, mut at), u32_at(bytes, mut at))
+    let (edges, tris) = (u32_at(bytes, mut at), u32_at(bytes, mut at))
+    if bytes.len() != 20 + (bones + binds) * 52 + verts * 56 + edges * 8 + tris * 24 { fail std.Malformed { at: bytes.len() } }
+    let h = Model { parent: [], rest: [], binds: [], vert: [], norm: [], joint: [], weight: [], edge: [], tri: [], next: [] }
+    for _ in 0..bones { h.parent.push(u32_at(bytes, mut at)); h.rest.push(mat_at(bytes, mut at)) }
+    for _ in 0..binds { let bone = u32_at(bytes, mut at); h.binds.push(Bind { bone, pose: mat_at(bytes, mut at) }) }
+    for _ in 0..verts * 3 { h.vert.push(f32_at(bytes, mut at)) }
+    for _ in 0..verts * 3 { h.norm.push(f32_at(bytes, mut at)) }
+    for _ in 0..verts * 4 { h.joint.push(u32_at(bytes, mut at)) }
+    for _ in 0..verts * 4 { h.weight.push(f32_at(bytes, mut at)) }
+    for _ in 0..edges * 2 { h.edge.push(u32_at(bytes, mut at)) }
+    for _ in 0..tris * 3 { h.tri.push(u32_at(bytes, mut at)) }
+    for _ in 0..tris * 3 { h.next.push(u32_at(bytes, mut at)) }
+    h
+}
+
+fn mul(a: Mat, b: Mat) -> Mat {
+    let m: [f32; 12] = [0.0; 12]
+    for r in 0..3u64 {
+        for c in 0..4u64 {
+            let s = a.m[r * 4] * b.m[c] + a.m[r * 4 + 1] * b.m[4 + c] + a.m[r * 4 + 2] * b.m[8 + c]
+            m[r * 4 + c] = if c == 3 { s + a.m[r * 4 + 3] } else { s }
+        }
+    }
+    Mat { m }
+}
+
+fn rad(d: f32) -> f32 { d * 0.017453292 }
+
+/// A turn around Y, then X, then Z, as Godot orders them. The place stays that of `at`.
+fn euler(d: [f32; 3], at: Mat) -> Mat {
+    let (sx, cx) = (std.f32.sin(rad(d[0])), std.f32.cos(rad(d[0])))
+    let (sy, cy) = (std.f32.sin(rad(d[1])), std.f32.cos(rad(d[1])))
+    let (sz, cz) = (std.f32.sin(rad(d[2])), std.f32.cos(rad(d[2])))
+    Mat { m: [
+        cy * cz + sy * sx * sz, sy * sx * cz - cy * sz, sy * cx, at.m[3],
+        cx * sz, cx * cz, 0.0 - sx, at.m[7],
+        cy * sx * sz - sy * cz, sy * sz + cy * sx * cz, cy * cx, at.m[11],
+    ] }
+}
+
+/// The thumb's metacarpal turned out of the palm by `deg`. `next` is the bone after it.
+fn metacarpal(rest: Mat, next: Mat, deg: f32) -> Mat {
+    let (px, py, pz) = (next.m[3], next.m[7], next.m[11])
+    let ax = rest.m[0] * px + rest.m[1] * py + rest.m[2] * pz
+    let az = rest.m[8] * px + rest.m[9] * py + rest.m[10] * pz
+    // The axis is across the bone and level: (ax, ay, az) x (0, -1, 0).
+    let n = std.f32.sqrt(ax * ax + az * az)
+    let (kx, kz) = (az / n, (0.0 - ax) / n)
+    let (s, c) = (std.f32.sin(rad(deg)), std.f32.cos(rad(deg)))
+    let t = 1.0 - c
+    let out = mul(Mat { m: [
+        c + kx * kx * t, (0.0 - kz) * s, kx * kz * t, 0.0,
+        kz * s, c, (0.0 - kx) * s, 0.0,
+        kx * kz * t, kx * s, c + kz * kz * t, 0.0,
+    ] }, rest)
+    for i in [3u64, 7, 11] { out.m[i] = rest.m[i] }
+    out
+}
+
+/// Where each bone of the model stands.
+pub fn bones(m: Model, p: Pose) -> Vec<Mat> {
+    let local = m.rest.clone()
+    for j in 0..16u64 { local[JOINT[j]] = euler(p.deg[j], m.rest[JOINT[j]]) }
+    local[META] = metacarpal(m.rest[META], m.rest[JOINT[1]], p.palm)
+    let out = Vec.with_capacity<Mat>(local.len())
+    for i in 0..local.len() {
+        // A bone comes after its parent. The first has none.
+        let up = m.parent[i]
+        out.push(if up < i { mul(out[up], local[i]) } else { local[i] })
+    }
+    out
+}
+
+/// Where the two hands stand in front of the camera.
+const CONTROL: Mat = Mat { m: [0.0, 0.0, -3.7332897, 0.75758225, 0.0, -3.7332897, 0.0, 0.0, -3.7332897, 0.0, 0.0, 0.0] }
+const PREDICTED: Mat = Mat { m: [0.0, 0.0, -3.7332897, -0.17892405, 0.0, -3.7332897, 0.0, 0.0, -3.7332897, 0.0, 0.0, 0.0] }

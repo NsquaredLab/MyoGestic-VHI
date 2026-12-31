@@ -1,14 +1,14 @@
 # What drives the control hand
 
-Three things can write to the control hand's bones, and they would otherwise fight
-over them every frame. There is no mode field and no mode RPC deciding between
+Several things can move the control hand, and they would otherwise fight
+over it every frame. There is no mode field and no mode RPC deciding between
 them: **the presence of a control-pose stream decides**, checked fresh every frame.
 
 ## The two drivers
 
 | Driver | Live when | Written by |
 |---|---|---|
-| **The `vhi.control.pose.*` streams** | a sample arrived on **any** of the nine within the last `ControlPoseStaleAfterSeconds` (**5 s**) | anything publishing any of those LSL streams |
+| **The `vhi.control.pose.*` streams** | a sample arrived on **any** of the nine within the last **5 s** | anything publishing any of those LSL streams |
 | **The named-movement state machine** | *otherwise* — including at startup, and again once the last stream goes stale | discrete DOFs over `SetControl`, a recording trajectory, or the local keyboard |
 
 That is the whole rule. Publish any `vhi.control.pose.*` stream and the control hand
@@ -47,15 +47,17 @@ overwritten sixty times a second.
 | `StartRecordingTrajectory` | `RecordingAck.applied = false`, with the reason in `message` |
 | The local keyboard | ignored — the movement state machine is not running |
 
+A recording trajectory that was running when the first stream arrived has ended: the stream
+took the hand, and `GetRecordingSessionState` reports `trajectory_running = false`.
+
 This is a **command-time** rejection, not a setup-time one. There is no handshake
 left at which a client could be told in advance, and none is needed: the answer
 depends on whether a stream is arriving *right now*, which only the moment of the
 command can know. Read `ControlAck.rejected` rather than assuming a command landed.
 
 !!! tip "Going stale resets the hand"
-    When the *last* live stream falls silent for `ControlPoseStaleAfterSeconds`, the hand
-    does not hold its last streamed pose. It stops any running recording trajectory,
-    clears every DOF back to rest, and resumes its movement state machine — so a producer
+    When the *last* live stream falls silent for 5 s, the hand
+    does not hold its last streamed pose. It clears every DOF back to rest and resumes its movement state machine — so a producer
     that dies mid-recording cannot leave `VHI_Control` publishing a plausible held
     gesture that looks like an operator deliberately holding one.
 

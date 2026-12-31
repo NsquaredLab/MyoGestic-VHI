@@ -18,14 +18,17 @@ variables → defaults.
 
 | What | Argument | Env var | Default |
 |---|---|---|---|
-| Godot binary | `godot_bin=` | `GODOT_BIN` | `/Applications/Godot.app/Contents/MacOS/Godot` |
-| VHI project path | `vhi_path=` | `VHI_PATH` | `<repo>/tools/MyoGestic-VHI` |
+| Folder with the program | `vhi_path=` | `VHI_PATH` | where `install_vhi` puts it |
 | gRPC host | `grpc_host=` | `VHI_GRPC_HOST` | `127.0.0.1` |
 | gRPC port | `grpc_port=` | `VHI_GRPC_PORT` | `50051` |
 
-!!! tip "Point VHI_PATH at your checkout"
-    The default `tools/MyoGestic-VHI` is git-ignored. Symlink your
-    VHI checkout there, or set `VHI_PATH`.
+Get VHI with `python -m myogestic.tools.install_vhi`. To use one you
+[built yourself](build-and-export.md) or unpacked by hand, set `VHI_PATH` to the
+folder that `VHI.app`, `VHI.exe` or `VHI.x86_64` is in.
+
+VHI answers on `127.0.0.1:50051` only, so leave host and port alone. MyoGestic
+also still knows `godot_bin=` and `GODOT_BIN`, for VHI 2 started from its source
+code. Since 3.0 they do nothing.
 
 ## Launch VHI and command it
 
@@ -40,7 +43,7 @@ from myogestic.widgets import ProcessLauncher
 
 vhi = virtual_hand()
 
-# 1. Launch VHI as a managed subprocess (godot --path ...).
+# 1. Launch VHI as a managed subprocess.
 processes = ProcessLauncher([*vhi.launcher()])       # call .ui() each frame
 
 # 2. Open the control client. Fire-and-forget; never blocks the GUI.
@@ -76,8 +79,7 @@ issues the unary RPC and logs the acknowledgement.
     There is no fallback. `RemoteTarget` asks the target which controls it exports and
     refuses to guess, so a pre-2.0 build — which has no manifest — is reported as
     unsupported rather than driven. MyoGestic's installer and launcher both check the
-    version; run a checkout from source with `$VHI_PATH` and `$GODOT_BIN` if you have
-    no 2.x release.
+    version.
 
     `RemoteTarget` also reads `vocabulary_version` off the manifest and **refuses anything
     below `2`**, loudly, at bind. Vocabulary 2 is the one in which every DOF is its own
@@ -116,7 +118,7 @@ if state is not None:                       # None == VHI not reachable
 ```
 
 Discovering `available_movements` this way means you never hard-code the
-movement set - see [Movements](../concepts/movements.md).
+movements - see [Movements](../concepts/movements.md).
 
 ## Clean up
 
