@@ -1,31 +1,27 @@
-# Getting Started
-
-From nothing to a moving hand.
+# Get started
 
 ## Install
 
-With [MyoGestic](https://github.com/NsquaredLab/MyoGestic) installed, this gets the newest release for your computer and
-puts it where MyoGestic looks for it:
+If you use [MyoGestic](https://github.com/NsquaredLab/MyoGestic), this command installs the newest VHI:
 
 ```bash
 python -m myogestic.tools.install_vhi
 ```
 
-Without MyoGestic, download the file for your computer from the
-[releases](https://github.com/NsquaredLab/MyoGestic-VHI/releases) and unpack it. Keep the files together: the program
-needs the ones beside it.
+Without MyoGestic, download the file for your system and unpack it. Keep the files together.
 
-| | File | Needs |
+| System | Download | Needs |
 |---|---|---|
-| Mac | `VHI-macos-arm64.zip` | Apple silicon, macOS 14.4 or newer |
-| Windows | `VHI-windows-x64.zip` | 64-bit Windows 11 |
-| Linux | `VHI-linux-x64.tar.gz` | x86-64, Ubuntu 24.04 or as new, a Vulkan driver |
+| Mac | [VHI-macos-arm64.zip](https://github.com/NsquaredLab/MyoGestic-VHI/releases/latest/download/VHI-macos-arm64.zip) | Apple chip, macOS 14.4 or later |
+| Windows | [VHI-windows-x64.zip](https://github.com/NsquaredLab/MyoGestic-VHI/releases/latest/download/VHI-windows-x64.zip) | 64-bit Windows 11 |
+| Linux | [VHI-linux-x64.tar.gz](https://github.com/NsquaredLab/MyoGestic-VHI/releases/latest/download/VHI-linux-x64.tar.gz) | 64-bit Intel or AMD, Ubuntu 24.04 or later, a Vulkan driver |
 
-Tested so far: macOS 27, Windows 11, and Ubuntu 24.04 on a virtual screen.
+We tested VHI on macOS 27, on Windows 11, and on Ubuntu 24.04 with a virtual screen.
 
 ### Mac
 
-macOS blocks a program from the internet that isn't signed by a registered developer. Allow it once, then open it:
+If you downloaded the file yourself, macOS blocks the first start. VHI is not signed by a registered developer. Allow it
+once:
 
 ```bash
 xattr -dr com.apple.quarantine VHI.app
@@ -34,78 +30,56 @@ open VHI.app
 
 ### Windows
 
-Windows may say that it protected your PC, because the program isn't signed. Click **More info**, then **Run anyway**.
+Open `VHI.exe`. If Windows blocks it, click **More info**, then **Run anyway**. VHI is not signed.
 
 ### Linux
 
-A desktop system usually has everything. If the program names a missing library, or no window opens:
+Start VHI with `./VHI.x86_64`. To put it into your applications menu, run `./add-to-menu.sh`.
+
+If a library is missing or no window opens, install these packages:
 
 ```bash
-sudo apt install libstdc++6 libwayland-client0 libxkbcommon0 libxcb1 libxcb-randr0 \
-    libharfbuzz0b libfontconfig1 libfreetype6 mesa-vulkan-drivers
+sudo apt install libstdc++6 libwayland-client0 libxkbcommon0 \
+    libxcb1 libxcb-randr0 libharfbuzz0b libfontconfig1 libfreetype6 \
+    mesa-vulkan-drivers
 ```
 
-Start it with `./VHI.x86_64`. `./add-to-menu.sh` adds it with its icon to your applications menu.
+Turn off the screen saver before a long session. On a Mac and on Windows, VHI keeps the screen on.
 
-VHI doesn't keep the screen on under Linux, so turn off the screen saver for a long session. On a Mac and on Windows the
-screen stays on while VHI runs.
+## Move the control hand
 
-## See a hand move
+Click the window, then use the keys:
 
-When the window opens, both hands are at rest. VHI is waiting for input. Three ways to move them:
+| Key | What it does |
+|---|---|
+| ++arrow-left++ ++arrow-right++ | Choose a movement |
+| ++arrow-down++ | Start it. The hand closes, holds, opens, rests, and starts again. |
+| ++arrow-up++ | Stop it. The hand goes to rest. |
+| ++space++ | Freeze the hand. Press it again, and the hand goes to rest. |
+| ++h++ | Change between left and right hands |
+| ++b++ | Change the background: blue or dark |
+| ++s++ | [Settings](reference/configuration.md#in-the-window): speed, hold, rest and smoothing |
 
-=== "Keyboard (hand to copy)"
+While MyoGestic records, only ++b++ works.
 
-    Click the window, then:
+## Move the predicted hand
 
-    | Key | Does |
-    |---|---|
-    | :material-arrow-left: / :material-arrow-right: | choose a movement; after the last comes the first |
-    | :material-arrow-down: | start it: close, hold, open, rest, and again |
-    | :material-arrow-up: | stop, back to rest |
-    | ++space++ | freeze the hand where it is, or let it go again |
-    | ++h++ | left or right hands |
-    | ++b++ | blue or dark background |
-    | ++s++ | open or close the [settings](reference/configuration.md#in-the-window): speed, hold, rest and smoothing |
+This program bends the index finger. Install its library with `pip install pylsl`. Run the program on the same computer as
+VHI.
 
-    While MyoGestic records, the keys for the hand and the settings do nothing.
+```python
+import time
+from pylsl import StreamInfo, StreamOutlet
 
-=== "LSL (predicted hand)"
+name = "vhi.prediction.index"
+info = StreamInfo(name, "MyoGestic_Control", 1, 32, "float32", "my_model")
+outlet = StreamOutlet(info)
 
-    From a copy of this repository, with [uv](https://docs.astral.sh/uv/) installed:
+while True:
+    outlet.push_sample([1.0])
+    time.sleep(1 / 32)
+```
 
-    ```bash
-    uv run --group test python tests/test_lsl_sender.py
-    ```
+VHI can need about 30 seconds to find a new stream. Until then, the hand is faded and the window says "No signal yet".
 
-    It publishes the nine `vhi.prediction.*` streams, one per degree of freedom, and the grey hand follows them. A real
-    program publishes only the ones it drives. See [LSL streams](concepts/lsl-streams.md) for the names.
-
-=== "gRPC (hand to copy)"
-
-    Command the control hand by name. VHI declares `vhi.control.gesture` as a discrete control, so you map a name of your
-    own onto it and select a state:
-
-    ```python
-    from myogestic.controls import ControlBus, load_control_map, resolve
-    from myogestic.remote import RemoteTarget
-    from myogestic.vhi import virtual_hand
-
-    vhi = virtual_hand()
-    client = vhi.control_client()
-    controls = resolve(
-        load_control_map({"dofs": {"gesture": "vhi.control.gesture"}}),
-        client.capabilities(),          # needs VHI running
-    )
-    bus = ControlBus(controls, targets=[RemoteTarget(client=client, interface=vhi)])
-    bus.select("gesture", "Fist")       # the control hand makes a fist and holds it
-    ```
-
-    The states come from VHI's own manifest, so `"Fist"` is a name it reported. See
-    [Drive VHI from MyoGestic](how-to/drive-from-myogestic.md).
-
-## Next steps
-
-- Understand the parts → [Concepts](concepts/index.md)
-- Connect it to MyoGestic → [Drive VHI from MyoGestic](how-to/drive-from-myogestic.md)
-- Build it yourself → [Build](how-to/build-and-export.md)
+Each DOF has its own stream. [LSL streams](reference/lsl-reference.md#the-nine-dofs) lists all nine.

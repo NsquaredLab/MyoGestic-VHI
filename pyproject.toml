@@ -35,7 +35,6 @@ docs = [
     "properdocs",
     "mkdocs-material>=9.5",
     "pymdown-extensions>=10.0",
-    "mkdocs-section-index>=0.3",
 ]
 
 [tool.pytest.ini_options]

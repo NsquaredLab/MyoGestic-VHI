@@ -6,7 +6,7 @@ Test script to monitor all VHI LSL streams.
 import os
 import pathlib
 
-# Search on this computer only, like VHI. See docs/concepts/lsl-streams.md.
+# Search on this computer only, like VHI. See docs/reference/lsl-reference.md.
 os.environ.setdefault("LSLAPICFG", str(pathlib.Path(__file__).with_name("lsl_api.cfg")))
 
 try:

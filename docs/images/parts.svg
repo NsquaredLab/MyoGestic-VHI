@@ -1,0 +1,7 @@
+<svg class="vhi-parts" viewBox="0 0 480 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="MyoGestic or the keys choose a movement for the control hand. Your model moves the predicted hand with up to nine LSL streams. VHI sends the poses of both hands as VHI_Control and VHI_Predict to your recording.">
+<g class="box"><rect width="232" height="52" rx="10"/><rect x="248" width="232" height="52" rx="10"/><rect y="248" width="480" height="52" rx="10"/></g>
+<rect y="124" width="480" height="52" rx="10" fill="#537b93"/>
+<g class="line"><path d="M36 58V114M30 107L36 115L42 107"/><path d="M284 58V114M278 107L284 115L290 107"/><path d="M36 182V238M30 231L36 239L42 231"/><path d="M284 182V238M278 231L284 239L290 231"/></g>
+<g class="name"><text x="116" y="32">MyoGestic or the keys</text><text x="364" y="32">Your model</text><text class="hand" x="116" y="156">Control hand</text><text class="hand" x="364" y="156">Predicted hand</text><text x="240" y="280">Your recording, with the EMG</text></g>
+<g class="label"><text x="54" y="93">a movement</text><text x="302" y="93">up to nine LSL streams</text><text x="54" y="217">VHI_Control</text><text x="302" y="217">VHI_Predict</text></g>
+</svg>

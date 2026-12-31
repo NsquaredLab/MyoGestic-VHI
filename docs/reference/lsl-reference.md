@@ -1,293 +1,139 @@
 # LSL streams
 
-Every LSL stream VHI consumes or publishes. See
-[LSL streams (concept)](../concepts/lsl-streams.md) for the *why*, and for where VHI
-looks.
+VHI uses [Lab Streaming Layer](https://labstreaminglayer.org) (LSL) for poses. It can read 18 streams and it sends two.
 
-**The two directions no longer share a shape**, so read the one you need:
-
-- **Inbound**, into VHI: **one stream per DOF**, named for the DOF's own address and
-  **one channel wide**. Eighteen of them — nine driving the predicted hand, nine driving
-  the control hand. A sample is applied the moment it arrives.
-- **Outbound**, out of VHI: two read-back outlets, `VHI_Control` and `VHI_Predict`, each
-  publishing a whole **nine-channel** pose at 60 Hz. A read-back is a recording, and a
-  recording wants one row per instant.
-
-## Inlets - consumed by VHI
-
-A DOF's stream name **is** its address, and that is the whole of the inbound transport
-contract. The manifest carries nothing else about a wire — no stream name beside the
-address, no channel number — because a capability's address already says everything a
-producer needs: publish one stream under it, one `float32` channel wide. A client reads
-the address off `GetControlManifest` and there is no positional layout to get wrong.
-
-Nine drive the **predicted** hand:
-
-```text
-vhi.prediction.thumb.flexion      vhi.prediction.wrist.flexion
-vhi.prediction.thumb.abduction    vhi.prediction.wrist.abduction
-vhi.prediction.index              vhi.prediction.wrist.rotation
-vhi.prediction.middle
-vhi.prediction.ring
-vhi.prediction.little
-```
-
-…and nine drive the **control** hand,
-[while any of them is delivering](../concepts/control-hand-drivers.md):
-
-```text
-vhi.control.pose.thumb.flexion    vhi.control.pose.wrist.flexion
-vhi.control.pose.thumb.abduction  vhi.control.pose.wrist.abduction
-vhi.control.pose.index            vhi.control.pose.wrist.rotation
-vhi.control.pose.middle
-vhi.control.pose.ring
-vhi.control.pose.little
-```
-
-Every one of them is optional. **Publish only the DOFs you drive** — nothing waits for
-the rest, and a name nobody publishes costs only an unresolved lookup.
-
-| | |
-|---|---|
-| Channels | **1 × `float32`**, exactly. Any other width is refused outright — see below |
-| Rate | the producer's, per stream. MyoGestic's prediction loop is ~32 Hz; VHI imposes nothing |
-| Resolution | by **name** only. One search covers every stream still missing: every 5 s while a gRPC client is connected or streams come and go, otherwise up to 30 s apart |
-| Same name twice | VHI takes the one started last, but keeps one that it already receives |
-| Values | clamped to `[-1, 1]`. A sample that is not a finite number is skipped |
-| Type | **not checked.** A stream is *found* on its name alone; the type it advertises is informational |
-| Goes stale after | 5 s of silence. VHI drops that one inlet and looks for the name again, so the next producer of it is picked up |
-| Nominal rate | advertised by the producer, ignored by VHI. It applies what arrives, 60 times a second |
-
-### A stream that is not one channel wide is never opened
-
-Names find a stream; **width decides whether it is opened**. A resolved stream whose
-channel count is anything other than exactly 1 is logged as an error and its inlet is not
-created:
-
-```text
-❌ vhi.prediction.index is published 9 channels wide, and this contract is one address
-per stream, one float32 channel. Not opening it — publish one stream per DOF, named for
-the address.
-```
-
-This used to be tolerated: the inlet resized its buffer to whatever turned up and read
-element zero. That quietly accepted a nine-channel whole-pose outlet from a producer too
-old to know the streams had been split apart — and element zero of that frame is the
-thumb, so every DOF would have rendered the thumb's value with nothing anywhere saying
-so. A receiver that advertises an invariant is the thing that has to enforce it, and a
-loud refusal is the only reading of a mis-shaped stream that a producer can act on.
-
-### A DOF nobody is driving holds its last commanded value
-
-There is no whole-pose frame and nothing waits for one. Each sample lands on its own DOF
-the moment it arrives, and the DOFs that did not deliver keep what they were last
-commanded to.
-
-That is the point of the shape, not a tolerance for missing data: the DOFs are
-independently actuated, may come from different producers, and may update at different
-rates. **A hand whose index has moved and whose thumb has not is a real pose**, not a
-corrupt or half-delivered one. Two producers — one publishing the thumb, one the index —
-drive the same hand without contending or agreeing on anything.
-
-Two consequences worth knowing:
-
-- **A held value is not a stale value.** A DOF sits where it was put until something
-  commands it again. If you want it back at rest, push a `0`; going silent is not the
-  same statement.
-- **Going silent releases the *control* hand entirely.** When the *last* control-pose
-  stream goes quiet the hand is genuinely unclaimed: VHI clears the whole commanded pose
-  to rest and gives the hand back to its own movements. Otherwise the next single DOF to
-  arrive would bring a departed producer's other eight values back with it.
-
-## Outlets - published by VHI
-
-Both outlets are there from the start, also while the window is covered or minimised.
-Each publishes its hand's whole pose, all nine channels, 60 times a second.
-
-### `VHI_Control`
-
-| | |
-|---|---|
-| Name | `VHI_Control` |
-| Type | `MyoGestic_9DVector` |
-| Channels | 9 × `float32`, labelled (see layout below) |
-| Nominal rate | 60 Hz |
-| Source ID | `control_hand_003_standard` |
-| Carries | the **control** hand's current pose |
-
-### `VHI_Predict`
-
-| | |
-|---|---|
-| Name | `VHI_Predict` |
-| Type | `MyoGestic_9DVector` |
-| Channels | 9 × `float32`, labelled |
-| Nominal rate | 60 Hz |
-| Source ID | `predicted_hand_002` |
-| Carries | the **predicted** hand's current pose |
-
-Both outlets carry these entries in their metadata:
-
-| Entry | Value | Means |
+| Direction | Name | Contains |
 |---|---|---|
-| `pose_convention` | `standard` | [the signs](#one-sign-convention-in-both-directions) |
-| `wrist_axes` | `anatomical` | the wrist moves as its controls are named. Missing before 3.0, when [two of its axes were swapped](../upgrading-to-v3.md) |
-| `config_file` | `built-in` | the [movements](../concepts/movements.md) are part of the program. Before 3.0, the path of the movement file |
+| Into VHI | `vhi.prediction.` + DOF | One DOF of the predicted hand |
+| Into VHI | `vhi.control.pose.` + DOF | One DOF of the control hand |
+| Out of VHI | `VHI_Predict` | All nine DOFs of the predicted hand |
+| Out of VHI | `VHI_Control` | All nine DOFs of the control hand |
 
 ## The nine DOFs
 
-**This table is the authoritative map.** It was confirmed against recorded sessions. Do not restate it from memory —
-earlier descriptions put thumb *rotation* where thumb flexion is, and called channels 6-8
-a dead wrist when they are a live one.
-
-Inbound, an address **is** a stream name, and that stream has exactly one channel, so
-there is no index to choose. Outbound, the same DOF is a numbered channel of the
-read-back. The `#` column is **the outlets'** channel number; it is not something an
-inbound producer indexes.
-
-| Address suffix | # on the outlets | Outlet channel label | Bones |
+| DOF | At +1 | Channel in VHI's streams | Label |
 |---|---|---|---|
-| `thumb.flexion` | 0 | `ThumbFlexion` | 1/2/3, X axis |
-| `thumb.abduction` | 1 | `ThumbAbduction` | 1/2/3, Z axis. The distal bone's Z gain is `0`, so only two of the three move. Above 0 the metacarpal (`WaveBone_2`) also swings the thumb up to 45° out of the palm plane. |
-| `index` | 2 | `IndexFlexion` | 4, 5, 6 |
-| `middle` | 3 | `MiddleFlexion` | 7, 8, 9 |
-| `ring` | 4 | `RingFlexion` | 10, 11, 12 |
-| `little` | 5 | `PinkyFlexion` | 13, 14, 15 |
-| `wrist.flexion` | 6 | `WristFlexion` | bone 0, X axis |
-| `wrist.abduction` | 7 | `WristAbduction` | bone 0, Y axis - the hand tilts, `+1` towards the thumb by `20°` |
-| `wrist.rotation` | 8 | `WristRotation` | bone 0, Z axis - pronation/supination about the hand's long axis, `±179°`, `+1` is pronation |
+| `thumb.flexion` | The thumb bends | 0 | `ThumbFlexion` |
+| `thumb.abduction` | The thumb moves out of the plane of the palm | 1 | `ThumbAbduction` |
+| `index` | The index finger bends | 2 | `IndexFlexion` |
+| `middle` | The middle finger bends | 3 | `MiddleFlexion` |
+| `ring` | The ring finger bends | 4 | `RingFlexion` |
+| `little` | The pinky bends | 5 | `PinkyFlexion` |
+| `wrist.flexion` | The wrist flexes by 30° | 6 | `WristFlexion` |
+| `wrist.abduction` | The hand tilts towards the thumb by 20° | 7 | `WristAbduction` |
+| `wrist.rotation` | Pronation by 179° | 8 | `WristRotation` |
 
-Prefix a suffix with `vhi.prediction.` for the predicted hand or `vhi.control.pose.` for
-the control hand. The two namespaces are deliberately separate: the prediction streams
-carry model output, and the control-pose streams drive the hand that output is supposed
-to be the ground truth *for*.
+`0` is rest, and `-1` is the opposite direction. The signs are the same in all streams, in both directions.
 
-!!! info "All nine DOFs render"
-    The wrist is bone 0, the common ancestor of all five digit chains, so turning it turns
-    the whole hand. All three of its axes are driven.
+For example, the stream that bends the index finger of the predicted hand is `vhi.prediction.index`. A streamed fist is `1`
+for `thumb.flexion` and the four fingers, and `-1` for `thumb.abduction`.
 
-    They are `0` in every *reference recording* because nothing wrote them then, which is
-    not the same as being unrenderable — do not read the corpus as evidence about the rig.
+The wrist turns by 179° in each direction, not by 180°, because at 180° both directions look the same.
 
-!!! warning "Rotation is `±179°`, and the missing degree is deliberate"
-    `-180°` and `+180°` are the same orientation, so a hand at the one can't be told from a
-    hand at the other. One degree short keeps `-1` and `+1` apart.
+## Streams into VHI
 
-    There is no forearm to carry the motion, so what turns is the hand about its own long
-    axis. Unlike flexion and abduction, the range of this axis is **chosen**: no built-in
-    movement uses it.
-
-### One sign convention, in both directions
-
-The shapes differ; the **sign** does not. That has not always been true, and getting it
-wrong inverts every joint, so it is worth stating per direction:
-
-| Stream | Direction | Convention |
-|---|---|---|
-| `vhi.prediction.*` (inlets) | into VHI | **Standard** — `+1` is the direction the DOF's *name* denotes, so `+1` on `vhi.prediction.index` *flexes*. |
-| `vhi.control.pose.*` (inlets) | into VHI | **Standard**, unconditionally — see below. |
-| `VHI_Control` (outlet) | out of VHI | **Standard** — `+1` flexes. It published VHI's rig units, `-1` flexing, before 2.0. |
-| `VHI_Predict` (outlet) | out of VHI | **Standard** — `+1` flexes. |
-
-The domain is `[-1, 1]` everywhere, `0` is rest, and VHI clamps to it. Both outlets
-advertise `pose_convention = "standard"` in their metadata, so the two conventions are
-distinguishable on the wire rather than by remembering which release you are on.
-
-### The control-pose streams are standard, always
-
-The prediction side had its convention *changed* in 2.0. The control-pose side used to be
-handled differently again: its convention was chosen by the client through a field on a
-`Declare` handshake, defaulting to the old rig units. Both the field and the
-handshake are gone. There is one encoding now — standard, unconditionally, on every
-inbound stream — and VHI turns it into degrees itself, so a producer never chooses a
-convention. It only chooses
-whether to publish.
-
-### Publishing is the whole request
-
-There is no flag, no mode and no RPC. VHI resolves each stream by name whenever it does
-not have it, and the control hand follows the control-pose streams whenever **any** of
-them is delivering:
-
-| What you do | VHI does |
+| | |
 |---|---|
-| Publish nothing (the default) | The control hand runs its own movement state machine — named movements from discrete DOFs, a recording trajectory, or the keyboard. |
-| Publish *any* `vhi.control.pose.*` stream | The control hand renders each sample as a standard value on that DOF, and keeps doing so while samples keep arriving. The DOFs you do not publish hold where they are. |
-| Start while a recording trajectory runs | The stream takes the hand and the trajectory ends. |
-| Stop publishing all of them | Five seconds after the last sample on the last live stream, the hand returns to rest and resumes its movement state machine. VHI drops the inlets and re-resolves by name, so the next producer of each is picked up. |
+| Name | Exactly the address, such as `vhi.prediction.index`. Upper and lower case count. |
+| Channels | One, as `float32`. VHI ignores a stream with more channels and gives no message. |
+| Type and rate | Your choice. VHI does not check them. MyoGestic uses 32 Hz. |
+| Values | From `-1` to `1`. VHI limits larger values. It ignores NaN and infinity, but such a stream still counts as active. |
+| Two streams with one name | VHI takes the one that started last. It keeps a stream that it already reads. |
+| End | After 5 seconds without a value, VHI closes the stream and looks for the name again. |
 
-Three things worth knowing:
+Send only the DOFs that you need. A DOF without new values keeps its last value. Different programs can send different DOFs
+of one hand. To put a DOF at rest, send `0`.
 
-- **One DOF is enough to take the hand.** The control hand follows *any* live
-  control-pose stream, not all nine. Requiring all nine would mean a producer that drives
-  a single DOF never took the hand at all — which is the case this shape exists for. The
-  falling edge is the *last* stream going quiet, which is when the hand is genuinely
-  unclaimed.
-- **Presence is the request because an inlet nobody reads is indistinguishable from a
-  stream that is not arriving.** This is exactly how the predicted hand has always
-  treated its own streams; the control hand needed a handshake for the same idea and no
-  longer does.
-- **A live stream and a discrete DOF cannot both drive the hand.** A discrete DOF renders
-  as a control-hand *movement*, and a streamed pose drives the same bones. v1 arbitrated
-  per command through `ControlMode`; now the stream simply wins, and a discrete DOF sent
-  while it is live comes back in `ControlAck.rejected` reading `'<movement>' was refused
-  — a control-pose stream is driving the control hand`. Read the ack rather than assume.
+Keep sending, because VHI needs some seconds to find a new stream. It does not get the values from before that. [Get
+started](../getting-started.md#move-the-predicted-hand) has a short program.
 
-The pose convention and `VHI_Control` both changed in 2.0; see
-[Upgrading to VHI 2.0](../upgrading-to-v2.md). Sessions recorded before that release are
-in the old units and are converted once with `myogestic.tools.migrate_vhi_sessions`,
-which stamps `pose_convention` into the session so a reader never has to guess.
+The control hand has [rules of its own](../concepts/hands.md#what-moves-the-control-hand): it follows streams or shows
+movements.
 
-!!! tip "Read the stream name off the manifest"
-    The addresses above are what this build exports today. Call `GetControlManifest` and
-    publish under each capability's `address` rather than a name copied from this page —
-    a build that renames or adds a DOF then moves your client with it, and a name this
-    build does not export is refused by `SetControl` with the alternatives named, instead
-    of silently never resolving.
+## Streams out of VHI
 
-    Check `ControlManifest.vocabulary_version` while you are there. It is **`"2"`** on
-    this build, and it is a gate rather than a label: one stream per DOF, named for the
-    address, one channel wide. A client declares the oldest vocabulary it can drive and
-    refuses anything below it, by name, at bind. Vocabulary `1` described the transport
-    with per-capability `stream_name` and `channel` fields and allowed several controls to
-    share one wider stream; those fields are gone and their numbers and names are
-    reserved.
+VHI always sends both streams, also when its window is covered.
 
-## Minimal producer
+| | `VHI_Control` | `VHI_Predict` |
+|---|---|---|
+| Shows | The control hand | The predicted hand |
+| Type | `MyoGestic_9DVector` | `MyoGestic_9DVector` |
+| Channels | Nine `float32`, in the order above | Nine `float32`, in the order above |
+| Rate | 60 Hz | 60 Hz |
+| Source ID | `control_hand_003_standard` | `predicted_hand_002` |
 
-One outlet, one channel, named for the DOF it drives:
+They contain the pose of each hand, also with smoothing. The time of a sample is the time when VHI sent it, not when the
+screen showed it. Your own streams contain what you sent. Record both, for example as an XDF file. If a stream comes from
+another computer, correct its times with LSL's clock correction.
 
-```python
-import time
-from pylsl import StreamInfo, StreamOutlet
+A movement can look slightly different from its nine values. In the built-in `Fist`, for example, the thumb lies over the
+fingers.
 
-info = StreamInfo(
-    name="vhi.prediction.index",   # the address, straight off the manifest
-    type="MyoGestic_Control",
-    channel_count=1,
-    nominal_srate=32,
-    channel_format="float32",
-    source_id="my-source:vhi.prediction.index",
-)
-outlet = StreamOutlet(info)
-while True:
-    outlet.push_sample([1.0])   # the predicted hand's index flexes; nothing else moves
-    time.sleep(1 / 32)
+Both streams have these entries in their metadata:
+
+| Entry | Value | Means |
+|---|---|---|
+| `pose_convention` | `standard` | The signs are those in the table above. |
+| `wrist_axes` | `anatomical` | The wrist moves as its DOFs are named. This entry is missing [before 3.0](../upgrading-to-v3.md). |
+| `config_file` | `built-in` | The movements are part of the program. |
+
+!!! note "What the streams do not contain"
+    They do not say if you showed left or right hands. They also do not contain the gRPC commands. If you need the time of
+    each command, let your client save it, together with the answer from VHI.
+
+## Where VHI looks
+
+VHI looks for streams **on this computer only**. To use the streams of another computer, start VHI with [`--peer
+COMPUTER`](configuration.md#options).
+
+Between two searches, VHI waits 5 seconds while a client is connected or while streams come and go. Otherwise it waits
+longer each time, up to 30 seconds. The search itself takes a second or more.
+
+VHI gives these settings to liblsl, the library behind LSL:
+
+```ini
+[ports]
+IPv6 = disable
+
+[multicast]
+ResolveScope = machine
+Interfaces = {127.0.0.1}
+
+[lab]
+KnownPeers = {127.0.0.1}
 ```
 
-Keep sending: VHI looks for new streams every 5 to 30 s, and what was sent before it found one is lost.
+| Setting | Why |
+|---|---|
+| `IPv6`, `ResolveScope` | They keep the search off the network. Searches over Wi-Fi crashed Macs in our lab. |
+| `Interfaces` | Without it, no search works any more after a network adapter was unplugged. |
+| `KnownPeers` | Without it, liblsl 1.16 finds only one stream on this computer. |
 
-Drive a second DOF by creating a second outlet under its own address. Nothing links the
-two: they may run at different rates, and they may live in different processes.
+To use settings of your own, see [`VHI_LSLAPICFG`](configuration.md#environment).
 
-`0.0` is rest, which is why the example starts there. `+1.0` is **standard** — the
-direction the DOF's name denotes — so `1.0` on `vhi.prediction.index` flexes the index
-and `-1.0` extends it. `AT_PLUS_ONE` in `blood/rig.blood` is the one place that says how
-many degrees that is, and `tests/test_v2_contract.py` checks what the hand shows.
+## Read VHI's streams
 
-A whole fist, across the nine addresses in the order of the table above, is
-`[1, -1, 1, 1, 1, 1, 0, 0, 0]` — five flexions and an *ad*ducted thumb, since abduction
-is the direction that name denotes. Nine outlets, nine values; nothing requires them to
-be pushed together.
+MyoGestic, and other programs with the normal settings of liblsl, find both streams without help. This also works from
+another computer in the same network.
 
-`tests/test_lsl_sender.py` is a runnable version of all nine.
+A program on the same computer can find only one of the two streams in these cases:
+
+- A firewall blocks broadcasts, such as `ufw` on Ubuntu.
+- The program looks only on its own computer (`ResolveScope = machine`) and uses liblsl 1.16 or 1.17.
+
+Then put this into the liblsl settings of that program, for example into `~/lsl_api.cfg`, and start it again:
+
+```ini
+[lab]
+KnownPeers = {127.0.0.1}
+```
+
+## Test programs
+
+These programs are in the repository. Run them with `uv run --group test python tests/…`.
+
+| Program | Does |
+|---|---|
+| `test_lsl_sender.py` | Sends all nine DOFs of the predicted hand, and moves seven of them |
+| `test_all_streams.py` | Shows the rate and the newest pose of VHI's two streams |
+| `test_stream_info.py` | Shows the type, the rate and the source ID of VHI's two streams |

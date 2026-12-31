@@ -1,5 +1,5 @@
 site_name: Virtual Hand Interface
-site_description: Real-time 3D hand visualisation for HD-sEMG, driven over LSL and gRPC.
+site_description: Two hands for EMG experiments. The participant copies one, and the other shows what your model predicts.
 repo_url: https://github.com/NsquaredLab/MyoGestic-VHI
 repo_name: MyoGestic-VHI
 edit_uri: edit/main/docs/
@@ -7,66 +7,53 @@ copyright: Copyright &copy; 2026 N-squared Lab, FAU Erlangen-N&uuml;rnberg
 
 theme:
   name: material
-  # Inject the Context7 chat-widget script on every page via overrides/main.html.
+  # main.html, the front page, and the parts that both share. The look of the docs is in docs/home/docs.css.
   custom_dir: overrides
-  logo: images/vhi-icon.png
+  logo: images/vhi-icon.svg
   favicon: images/vhi-icon.png
   features:
     - navigation.tracking
-    - navigation.tabs
-    - navigation.tabs.sticky
     - navigation.sections
-    - navigation.indexes
     - navigation.top
     - search.suggest
     - search.highlight
     - content.code.copy
-    - content.code.annotate
     - toc.follow
+  # The two backgrounds of VHI's window.
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: white
-      accent: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: black
-      accent: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
-  font:
-    text: Inter
-    code: JetBrains Mono
-  icon:
-    repo: fontawesome/brands/github
+  font: false
+
+extra_css:
+  - home/docs.css
 
 validation:
   anchors: warn
 
 plugins:
   - search
-  - section-index
 
 markdown_extensions:
   - admonition
   - attr_list
-  - def_list
   - md_in_html
   - tables
   - toc:
       permalink: true
-  - pymdownx.details
-  - pymdownx.superfences:
-      custom_fences:
-        - name: mermaid
-          class: mermaid
-          format: !!python/name:pymdownx.superfences.fence_code_format
-  - pymdownx.tabbed:
-      alternate_style: true
+  - pymdownx.superfences
   - pymdownx.snippets:
       base_path: ["."]
       check_paths: true
@@ -79,33 +66,23 @@ markdown_extensions:
   - pymdownx.keys
   - pymdownx.magiclink
   - pymdownx.smartsymbols
-  - pymdownx.emoji:
-      emoji_index: !!python/name:material.extensions.emoji.twemoji
-      emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
 nav:
   - Home: index.md
   - Overview: overview.md
-  - Getting Started: getting-started.md
-  - Upgrading to 3.0: upgrading-to-v3.md
-  - Upgrading to 2.0: upgrading-to-v2.md
-  - Concepts:
-      - concepts/index.md
-      - Architecture: concepts/architecture.md
+  - Get started: getting-started.md
+  - Guides:
+      - Use VHI with MyoGestic: how-to/drive-from-myogestic.md
+      - Stream your own poses: how-to/stream-a-custom-pose.md
+      - Build VHI: how-to/build-and-export.md
+  - How it works:
       - The two hands: concepts/hands.md
-      - LSL streams: concepts/lsl-streams.md
-      - gRPC control plane: concepts/grpc-control.md
-      - What drives the control hand: concepts/control-hand-drivers.md
-      - Movements: concepts/movements.md
-  - How-to:
-      - how-to/index.md
-      - Drive VHI from MyoGestic: how-to/drive-from-myogestic.md
-      - Stream a custom pose: how-to/stream-a-custom-pose.md
-      - Build: how-to/build-and-export.md
+      - Inside VHI: concepts/architecture.md
   - Reference:
-      - reference/index.md
-      - Every signal in and out: reference/signals.md
-      - gRPC API: reference/grpc-api.md
       - LSL streams: reference/lsl-reference.md
-      - Configuration: reference/configuration.md
-  - Troubleshooting: troubleshooting.md
+      - gRPC calls: reference/grpc-api.md
+      - Settings and options: reference/configuration.md
+  - Help:
+      - Troubleshooting: troubleshooting.md
+      - Upgrading to 3.0: upgrading-to-v3.md
+      - Upgrading to 2.0: upgrading-to-v2.md

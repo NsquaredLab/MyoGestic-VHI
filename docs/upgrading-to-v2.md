@@ -123,7 +123,7 @@ The refusals moved with it. A discrete DOF sent while the stream is driving come
 as `ControlAck.applied = false` with `rejected["vhi.control.gesture"]` reading
 `'<movement>' was refused — a control-pose stream is driving the control hand`. It is a
 **command-time** rejection now, not a setup-time one — there is no setup call left to
-carry it. See [What drives the control hand](concepts/control-hand-drivers.md).
+carry it. See [What moves the control hand](concepts/hands.md#what-moves-the-control-hand).
 
 ### The continuous streams are now standard
 
@@ -157,7 +157,7 @@ handshake that carried it.
     The optional `vhi.control.pose.*` streams are standard too, unconditionally. There
     is nothing to opt into: publish one and the control hand follows it, stop publishing
     them all and it returns to its own movements five seconds later. See
-    [the LSL reference](reference/lsl-reference.md#the-control-pose-streams-are-standard-always).
+    [the LSL reference](reference/lsl-reference.md#the-nine-dofs).
 
 ## Upgrade steps
 
