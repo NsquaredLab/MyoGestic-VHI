@@ -21,8 +21,7 @@ needs the ones beside it.
 | Windows | `VHI-windows-x64.zip` | 64-bit Windows 11 |
 | Linux | `VHI-linux-x64.tar.gz` | x86-64, Ubuntu 24.04 or as new, a Vulkan driver |
 
-Tested so far: macOS 27, and Ubuntu 24.04 on a virtual screen. On Windows 11 only how the hands are drawn, not yet the
-window or the streams.
+Tested so far: macOS 27, Windows 11, and Ubuntu 24.04 on a virtual screen.
 
 ### Mac
 
