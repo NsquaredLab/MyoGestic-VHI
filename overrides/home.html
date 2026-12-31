@@ -152,7 +152,7 @@ outlet.push_sample([<b id="sample">1.00</b>])</code></pre>
 <table>
 <thead><tr><th scope="col">On a Mac with M5 Pro</th><th scope="col">2.1</th><th scope="col">3.0</th></tr></thead>
 <tbody>
-<tr><th scope="row">Download</th><td>158 MB</td><td>2.4 MB</td></tr>
+<tr><th scope="row">Download</th><td>158 MB</td><td>2.5 MB</td></tr>
 <tr><th scope="row">Memory, hands still</th><td>817 MB</td><td>51 MB</td></tr>
 <tr><th scope="row">Memory, 32 poses a second</th><td>830 MB</td><td>170 MB</td></tr>
 <tr><th scope="row">Processor core, hands still</th><td>19 %</td><td>1 %</td></tr>
@@ -166,7 +166,7 @@ outlet.push_sample([<b id="sample">1.00</b>])</code></pre>
 <div class="wide">
 <h2>Download VHI 3.0</h2>
 <div class="systems">
-{% for name, needs, file, size in [('Mac', 'Apple silicon, macOS 14.4 or newer', 'VHI-macos-arm64.zip', '2.4 MB'), ('Windows', '64-bit Windows 11', 'VHI-windows-x64.zip', '2.6 MB'), ('Linux', 'x86-64, Ubuntu 24.04 or newer, Vulkan', 'VHI-linux-x64.tar.gz', '5.9 MB')] %}
+{% for name, needs, file, size in [('Mac', 'Apple silicon, macOS 14.4 or newer', 'VHI-macos-arm64.zip', '2.5 MB'), ('Windows', '64-bit Windows 11', 'VHI-windows-x64.zip', '2.7 MB'), ('Linux', 'x86-64, Ubuntu 24.04 or newer, Vulkan', 'VHI-linux-x64.tar.gz', '5.9 MB')] %}
 <div><h3>{{ name }}</h3><p>{{ needs }}</p><a href="{{ github }}/releases/latest/download/{{ file }}">Download, {{ size }}</a></div>
 {% endfor %}
 </div>
