@@ -19,6 +19,8 @@
 
 VHI is the hand on the screen of the **[MyoGestic](https://github.com/NsquaredLab/MyoGestic)** stack: one small program for macOS, Windows and Linux. It shows two hands side-by-side: a **control hand** the operator cues with named movements, and a **predicted hand** driven continuously by an EMG model's output. Together they let an experimenter cue a movement and see what the myocontrol model predicts for it, frame by frame.
 
+The download is 2 to 6 MB. On a Mac, VHI takes 51 MB of memory and 1 % of a processor core while the hands are still, and 170 MB and 7 % while they follow 32 poses a second.
+
 ![VHI in action: the control hand on the left holds the movement to copy, the grey predicted hand on the right follows a pose streamed live over LSL.](docs/images/vhi-overview.png)
 
 ## How it fits together
