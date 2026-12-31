@@ -56,7 +56,7 @@ while True:
     time.sleep(1 / 32)
 ```
 
-Values go from -1 to 1, and 0 is rest. Send only the streams that you need. [All names](docs/reference/lsl-reference.md#inlets---consumed-by-vhi)
+Values go from -1 to 1, and 0 is rest. Send only the streams that you need. [All names](docs/reference/lsl-reference.md#the-nine-dofs)
 
 MyoGestic uses [gRPC](docs/reference/grpc-api.md) to start movements and to tell VHI when it records.
 

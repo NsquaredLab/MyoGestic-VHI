@@ -1,79 +1,83 @@
-# Build
+# Build VHI
 
-VHI is written in [Blood](https://github.com/anomalyco/blood), version **0.0.28**. Blood is young and a newer version may
-not build VHI, so take exactly this one. Everything is in the folder `blood/`.
+VHI needs [Blood](https://github.com/anomalyco/blood) **0.0.28**, exactly this version. The code is in the folder `blood/`.
 
 ## What you need
 
-| | |
+| System | Needs |
 |---|---|
 | All | [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) at `~/.blood/bin/blood`, or its path in `$BLOOD` |
-| Mac | the Xcode command line tools |
-| Linux | Clang **19** or newer (`BLOOD_CC=clang-19`), `patchelf`, `unzip`, and wgpu-native from `sudo blood/lib/fetch-wgpu.sh` |
+| Mac | The Xcode command line tools |
+| Linux | Clang **19** or newer, `patchelf`, `unzip` and wgpu-native |
 | Windows | Visual Studio's C++ build tools, LLVM (for `clang` and `llvm-dlltool`) and Git Bash |
 
-On Ubuntu 24.04, the packages are:
+On Ubuntu 24.04, these commands install everything except Blood:
 
 ```bash
-sudo apt install clang-19 curl unzip patchelf libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
-    libharfbuzz-dev libfontconfig-dev libfreetype-dev mesa-vulkan-drivers
+sudo apt install clang-19 curl unzip patchelf libwayland-dev \
+    libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libharfbuzz-dev \
+    libfontconfig-dev libfreetype-dev mesa-vulkan-drivers
+sudo sh blood/lib/fetch-wgpu.sh
+export BLOOD_CC=clang-19
 ```
 
 ## Build and test
 
-```bash
-blood/lib/fetch.sh osx-arm64      # once: liblsl. linux-x64 or win-x64 on the others
-blood/test.sh                     # the unit tests
-blood/build.sh                    # the release file for this system, into blood/dist/
-```
-
-A program can only be built on the system it is for. `build.sh` leaves the unpacked program next to the release file, so
-MyoGestic can start it:
+Build VHI on the system that it is for.
 
 ```bash
-export VHI_PATH=$PWD/blood/dist            # on Linux blood/dist/linux, on Windows blood/dist/windows
+blood/lib/fetch.sh osx-arm64  # gets liblsl, once; or linux-x64, win-x64
+blood/test.sh                 # the unit tests
+blood/build.sh                # the release file, in blood/dist/
 ```
 
-The other tests drive the finished program from outside, over gRPC and LSL. They open its window and need port 50051:
+`build.sh` also leaves the unpacked program there. To use it with MyoGestic:
 
 ```bash
-export VHI_BIN="$PWD/blood/dist/VHI.app/Contents/MacOS/Virtual Hand Interface"    # or VHI.x86_64, VHI.exe
-uv run --group test pytest tests/test_v2_contract.py tests/test_blood.py tests/test_blood_process.py
+# On Linux blood/dist/linux, on Windows blood/dist/windows
+export VHI_PATH=$PWD/blood/dist
 ```
 
-And this compares the hands with the pictures in `tests/pictures/`, which the Godot version drew:
+The other tests start the finished program and talk to it over gRPC and LSL. Close VHI first, because they need its port:
+
+```bash
+# Or the path of VHI.x86_64 or VHI.exe
+export VHI_BIN="$PWD/blood/dist/VHI.app/Contents/MacOS/Virtual Hand Interface"
+uv run --group test pytest tests/test_v2_contract.py \
+    tests/test_blood.py tests/test_blood_process.py
+```
+
+This test compares the hands with the pictures of the older Godot version in `tests/pictures/`:
 
 ```bash
 mkdir -p /tmp/hands && "$VHI_BIN" --pictures /tmp/hands
-uv run --no-project --with pillow --with numpy python tests/pictures.py /tmp/hands     # on Linux add --inside
+# On Linux, add --inside at the end
+uv run --no-project --with pillow --with numpy \
+    python tests/pictures.py /tmp/hands
 ```
 
 ## Release
 
-MyoGestic installs the latest release, so everybody gets it at once. Therefore:
+MyoGestic installs the latest release, so each new installation gets it at once.
 
-1. Set the version in `blood/package.blood` and in `blood/service.blood`, which tells clients, and the date in
-   `CHANGELOG.md`.
-2. Push the branch and start `.github/workflows/release.yml` by hand on it (*Actions → Release → Run workflow*). It builds
-   the three files, compares the hands that each one draws with the saved pictures, and runs the other tests on Linux. It
-   makes no release.
-3. Take the Mac and Windows files from that run and try them on a real screen. On Windows also run the tests above that
-   drive the program. Then correct [what was tested](../getting-started.md#install).
+1. Set the version in `blood/package.blood` and `blood/service.blood`, and the date in `CHANGELOG.md`.
+2. Push the branch. Start `.github/workflows/release.yml` on it by hand (*Actions → Release → Run workflow*). It builds the
+   three files, and runs the unit tests and the picture test on each system. The other tests run on Linux only, without the
+   slow ones. It makes no release.
+3. Try the Mac and Windows files from that run on a real screen. On Windows, also run the tests that open the window. Then
+   correct the [list of tested systems](../getting-started.md#install).
 4. Push the tag `v…` on the branch. The same workflow then makes a **draft** with the text from `CHANGELOG.md`.
-5. Merge into `main` with a merge commit, so that the tag is part of it, and publish the draft right away. The merge
-   updates this website, and its download buttons lead to the latest release.
-
-The Mac app is not signed by a registered developer, so macOS asks people to
-[allow it once](../getting-started.md#mac).
+5. Merge into `main` with a merge commit, so that `main` contains the tag. Publish the draft at once, because the merge
+   updates this website and its download buttons.
 
 ## The hand and the icon
 
-`blood/hand.bin` is the hand model and `blood/icon.*` the icon. Both are in the repository already.
-`tools/hand/README.md` and `tools/icon/make.py` say how they are made.
+`blood/hand.bin` is the hand model, and `blood/icon.*` is the icon. `tools/hand/README.md` and `tools/icon/make.py` say how
+to make them.
 
-## This site
+## This website
 
 ```bash
-uv run --group docs properdocs serve      # live at http://127.0.0.1:8000
+uv run --group docs properdocs serve      # at http://127.0.0.1:8000
 uv run --group docs properdocs build --strict
 ```

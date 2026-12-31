@@ -1,145 +1,140 @@
-# Drive VHI from MyoGestic
+# Use VHI with MyoGestic
 
-MyoGestic ships a small client for VHI's [gRPC control plane](../concepts/grpc-control.md).
-This guide shows the whole loop: launch VHI, command the control hand, read
-its state back.
+[MyoGestic](https://github.com/NsquaredLab/MyoGestic) has a client for VHI. It starts VHI, sends your model's output to the
+predicted hand, and gives commands to the control hand.
 
-## Setup
-
-The client lives behind the `[grpc]` optional dependency:
+## Install
 
 ```bash
-uv sync --extra grpc          # adds grpcio, grpcio-tools, protobuf
+pip install "myogestic[grpc]"
+python -m myogestic.tools.install_vhi
 ```
 
-The `virtual_hand()` registry entry knows where VHI lives and which port its
-gRPC server is on. It resolves, in order: explicit arguments → environment
-variables → defaults.
+MyoGestic needs Python 3.12 or later.
 
-| What | Argument | Env var | Default |
-|---|---|---|---|
-| Folder with the program | `vhi_path=` | `VHI_PATH` | where `install_vhi` puts it |
-| gRPC host | `grpc_host=` | `VHI_GRPC_HOST` | `127.0.0.1` |
-| gRPC port | `grpc_port=` | `VHI_GRPC_PORT` | `50051` |
+To use a VHI that you [built](build-and-export.md) or unpacked yourself, set `VHI_PATH` to the folder that contains
+`VHI.app`, `VHI.exe` or `VHI.x86_64`.
 
-Get VHI with `python -m myogestic.tools.install_vhi`. To use one you
-[built yourself](build-and-export.md) or unpacked by hand, set `VHI_PATH` to the
-folder that `VHI.app`, `VHI.exe` or `VHI.x86_64` is in.
+## Move both hands
 
-VHI answers on `127.0.0.1:50051` only, so leave host and port alone. MyoGestic
-also still knows `godot_bin=` and `GODOT_BIN`, for VHI 2 started from its source
-code. Since 3.0 they do nothing.
-
-## Launch VHI and command it
+Start VHI, then this program. It bends the index finger of the predicted hand, and the control hand holds a fist.
 
 ```python
-import pathlib
-import tomllib
+import time
 
 from myogestic.controls import ControlBus, load_control_map, resolve
 from myogestic.remote import RemoteTarget
 from myogestic.vhi import virtual_hand
-from myogestic.widgets import ProcessLauncher
 
 vhi = virtual_hand()
-
-# 1. Launch VHI as a managed subprocess.
-processes = ProcessLauncher([*vhi.launcher()])       # call .ui() each frame
-
-# 2. Open the control client. Fire-and-forget; never blocks the GUI.
 client = vhi.control_client()
-recording = vhi.recording_client()
 
-# 3. Say what you control, in your own names, pointed at addresses VHI publishes.
+# Your names on the left, VHI's addresses on the right.
 control_map = load_control_map({
     "dofs": {
         "my_index": "vhi.prediction.index",
         "gesture": {"target": "vhi.control.gesture", "debounce_s": 0.1},
     }
 })
-
-# 4. Resolve against what VHI reports — this is where the semantics arrive, so it
-#    needs VHI *running*. An app that launches it from a button resolves in the
-#    handler, not at import.
 controls = resolve(control_map, client.capabilities())
-bus = ControlBus(controls, targets=[RemoteTarget(client=client, interface=vhi)], hz=32)
+target = RemoteTarget(client=client, interface=vhi)
+bus = ControlBus(controls, targets=[target], hz=32)
 
-# 5. Command by your own names.
-bus.push({"my_index": 0.8})              # a number, onto the predicted hand
-bus.select("gesture", "Fist")            # a held state: snap to the pose, hold it
-recording.start_trajectory("Index")      # a trajectory, for recording data
-recording.set_recording_session(True)    # recording live — VHI ignores its keyboard
+try:
+    while True:
+        bus.push({"my_index": 0.8, "gesture": "Fist"})
+        time.sleep(1 / 32)
+except KeyboardInterrupt:    # Ctrl+C
+    pass
+finally:
+    bus.push({})       # puts both hands at rest
+    time.sleep(0.5)    # until VHI has the last values
+    bus.stop()
+    client.stop()
 ```
 
-Commands are **fire-and-forget**: each call enqueues onto a daemon thread and
-returns immediately, so a 60 fps GUI never stalls on the network. The worker
-issues the unary RPC and logs the acknowledgement.
+In your own program, call `push` for each new prediction. **Always give all names.** `push` puts a name that is missing at
+rest. It returns at once, so it does not slow down your program.
 
-!!! warning "VHI 2.0 or newer"
-    There is no fallback. `RemoteTarget` asks the target which controls it exports and
-    refuses to guess, so a pre-2.0 build — which has no manifest — is reported as
-    unsupported rather than driven. MyoGestic's installer and launcher both check the
-    version.
+If VHI [refuses](../reference/grpc-api.md#refused-commands) a gesture, MyoGestic writes the reason to its log. It sends the
+gesture again only after a change.
 
-    `RemoteTarget` also reads `vocabulary_version` off the manifest and **refuses anything
-    below `2`**, loudly, at bind. Vocabulary 2 is the one in which every DOF is its own
-    single-channel stream named for its address; a target still reporting `1` expects
-    the retired `stream_name`/`channel` manifest, and driving it would leave the hand
-    still with nothing anywhere logging why.
+For a button, use `bus.select("gesture", "Fist")`. It does not wait for `debounce_s`. It also puts the other names at rest,
+until the next `push`.
 
-## Discover what VHI exports
-
-`capabilities()` is the whole vocabulary, and it is VHI's to declare: every address,
-its kind, its range, its states. Nothing on the MyoGestic side hard-codes any of it,
-so a build that grows a control needs no client change.
+To start VHI from your own window, use MyoGestic's `ProcessLauncher`:
 
 ```python
-for cap in client.capabilities() or ():
-    print(cap.address, cap.kind, cap.lo, cap.hi, cap.rest)
+from myogestic.vhi import virtual_hand
+from myogestic.widgets import ProcessLauncher
+
+processes = ProcessLauncher(virtual_hand().launcher())
+# In each frame: processes.ui()
 ```
 
-A capability describes what it renders and nothing about the wire, because the wire needs
-no describing: a continuous control's **address is the name of its LSL stream**, one
-`float32` channel wide, and a discrete one is a held state that drives no stream at all.
-There is no `stream_name` and no `channel` field to read — `cap.kind` is the whole of that
-distinction.
+## Record
 
-## Query control-hand state
-
-`recording.state()` is the one **synchronous** call — use it on connect or an
-explicit refresh, not every frame:
+The recording client repeats a movement. It also [turns off the keys](../concepts/hands.md#while-myogestic-records) that move
+the hand.
 
 ```python
-state = recording.state()
-if state is not None:                       # None == VHI not reachable
-    print(list(state.available_movements))  # names a discrete state may resolve to
-    print(state.current_movement)
-    print(state.trajectory_running)
+from myogestic.vhi import virtual_hand
+
+recording = virtual_hand().recording_client()
+if not recording.set_recording_session(True):
+    raise RuntimeError("VHI does not answer")
+
+started = False
+try:
+    started = recording.start_trajectory(
+        "Index", frequency_hz=0.5, hold_time_s=1.0, rest_time_s=1.0
+    )
+    if not started:
+        raise RuntimeError("VHI refused the movement")
+    input("Record now. Press Enter to stop.")
+finally:
+    if started:
+        recording.stop_trajectory()
+    recording.set_recording_session(False)
+    recording.stop()
 ```
 
-Discovering `available_movements` this way means you never hard-code the
-movements - see [Movements](../concepts/movements.md).
+Each call waits for VHI's answer, for 3 seconds at most. It returns `False` if VHI refused or did not answer.
 
-## Clean up
+Give all three times. Without them, VHI uses its [current settings](../reference/configuration.md#in-the-window).
+
+## Ask VHI
 
 ```python
-bus.stop()         # rest the controls and flush, so the hand releases
-client.stop()      # stop the worker thread, close the channel
+from myogestic.vhi import virtual_hand
+
+vhi = virtual_hand()
+client = vhi.control_client()
+recording = vhi.recording_client()
+
+controls = client.capabilities()    # None if VHI does not answer
+if controls is not None:
+    for control in controls:
+        print(control.address, control.kind)
+
+state = recording.state()           # None if VHI does not answer
+if state is not None:
+    print(list(state.available_movements))
+    print(state.current_movement, state.trajectory_running)
+
+recording.stop()
+client.stop()
 ```
 
-## Worked examples
+## Examples
 
-Two runnable examples in the MyoGestic repo wire this into a full GUI:
+The MyoGestic repository has complete programs:
 
-- `examples/synthetic/vhi_playground.py` - **start here.** A slider per control in a
-  TOML map, straight to the hand, next to an editor for the file. No model, no EMG.
-- `examples/synthetic/emg_classification_grpc.py` - a classifier whose output drives
-  the control hand with a discrete DOF, plus a live **movement palette**.
-- `examples/synthetic/emg_regression.py` - continuous regression onto the predicted
-  hand, with a training program driving the control hand for data collection.
+| Program | Shows |
+|---|---|
+| `examples/start_here/myocontrol.py` | Record, train and predict, with classification or regression |
+| `examples/synthetic/emg_regression.py` | A regression model that moves the predicted hand |
+| `examples/synthetic/emg_classification.py` | A classifier that selects movements |
+| `examples/synthetic/vhi_control_hand.py` | Sliders that move the control hand |
 
-Run one with:
-
-```bash
-uv run --extra grpc python examples/synthetic/vhi_playground.py
-```
+Each file says how to start it.

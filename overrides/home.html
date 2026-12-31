@@ -181,11 +181,6 @@ while True:
 </section>
 </main>
 
-<footer class="on-dark">
-<div class="wide two">
-<div><a class="lab" href="https://www.nsquared.tf.fau.de/"><img src="{{ 'home/logo.png' | url }}" alt="N-squared Lab, FAU Erlangen-Nürnberg" width="254" height="51"></a><p>VHI is free software under the <a href="{{ github }}/blob/main/LICENSE">GPL-3.0</a>. Something doesn't work? <a href="{{ github }}/issues">Tell us on GitHub</a>.</p></div>
-<div><strong>Used VHI in your research? Please cite</strong><p>Sîmpetru et al., <a href="https://doi.org/10.1126/sciadv.ads9150">MyoGestic: EMG interfacing framework for decoding multiple spared motor dimensions in individuals with neural lesions</a>. Science Advances 11, eads9150 (2025).</p></div>
-</div>
-</footer>
+{% include "partials/vhi-footer.html" %}
 </body>
 </html>

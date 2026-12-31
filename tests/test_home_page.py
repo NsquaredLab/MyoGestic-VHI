@@ -1,4 +1,4 @@
-"""The front page of the website, overrides/home.html, is no Markdown, so the strict docs build doesn't check its links.
+"""The front page and the pages for old addresses are no Markdown, so the strict docs build doesn't check their links.
 
     uv run --group test pytest tests/test_home_page.py
 """
@@ -7,7 +7,7 @@ import pathlib
 import re
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
-PAGE = (REPO / "overrides/home.html").read_text(encoding="utf-8")
+PAGE = "".join((REPO / "overrides" / name).read_text(encoding="utf-8") for name in ("home.html", "partials/vhi-footer.html"))
 
 
 def test_every_link_into_the_docs_leads_to_a_page_or_a_file():
@@ -28,3 +28,12 @@ def test_the_script_only_names_elements_that_the_page_has():
     script = (REPO / "docs/home/home.js").read_text(encoding="utf-8")
     used = set(re.findall(r"(?:\$|write)\('([\w-]+)'", script)) | {"copy", "predicted", "single"}
     assert used <= set(re.findall(r'\bid="([\w-]+)"', PAGE))
+
+
+def test_every_old_address_leads_to_a_page():
+    moved = sorted((REPO / "docs").rglob("index.html"))
+    assert moved
+    for page in moved:
+        links = set(re.findall(r'(?:href="|url=)([^"]+)"', page.read_text(encoding="utf-8")))
+        assert len(links) == 1, page
+        assert (page.parent / links.pop()).resolve().with_suffix(".md").is_file(), page

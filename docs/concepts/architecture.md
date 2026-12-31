@@ -1,81 +1,59 @@
-# Architecture
+# Inside VHI
 
-VHI is one small program without a game engine. Its code is in `blood/`, about 1,800 lines, written in
-[Blood](https://github.com/anomalyco/blood).
+This page is for people who want to change VHI. The code is in the folder `blood/`: about 2,000 lines of
+[Blood](https://github.com/anomalyco/blood), without a game engine.
 
 ## Three tasks
 
-```mermaid
-flowchart LR
-    subgraph vhi["VHI"]
-        search["Search<br/>looks for streams"]
-        clock["Clock<br/>60 turns a second"]
-        window["Window<br/>draws, takes keys"]
-    end
-    search -- "open inlets" --> clock
-    clock -- "newest pose" --> window
-    window -- "keys" --> clock
-    client["gRPC client"] <--> clock
-    lslin["pose streams"] --> clock
-    clock --> lslout["VHI_Control, VHI_Predict"]
-```
+| Task | Does |
+|---|---|
+| Clock | Moves both hands 60 times a second. Each time, it reads the newest values and the keys, and sends one sample on each outlet. In between, it answers gRPC calls. |
+| Window | Draws the newest pose, but only if something in the picture changed |
+| Search | [Looks for streams](../reference/lsl-reference.md#where-vhi-looks) that are missing, and opens and closes them. |
 
-The **clock** owns both hands and everything that moves them. Each of its 60 turns a second takes the newest sample of
-every stream, answers gRPC calls, handles the keys, moves the hands on, and sends one sample on each outlet. Nothing in
-it waits: calls and streams that have nothing to say are skipped.
+The clock never waits for the other two. If the window is stuck, for example while somebody drags its edge, the streams and
+the recording continue.
 
-The **window** draws the newest pose, and only if it changed. A window can get stuck for seconds, for example while
-somebody drags its edge. Because the clock is a task of its own, streams and recordings don't notice.
-
-The **search** asks for [streams that are still missing](lsl-streams.md#where-vhi-looks) and opens and closes the inlets,
-because each of these can block for seconds.
-
-After a pause, for example because the computer slept, the clock goes on from now. It doesn't send the missed samples.
+After a pause of more than 0.1 seconds, for example when the computer slept, the clock does not send the missed samples.
 
 ## Files
 
-| File | Does |
+| File | Contents |
 |---|---|
-| `rig.blood` | bones, values to degrees and back, the movements, bending the hand's surface |
-| `control.blood` | what the two hands do: movements, keys, streamed values, smoothing, and the settings of these |
-| `lsl.blood` | streams in and out, the search, liblsl's settings |
-| `remote.blood` | connections and calls over gRPC, without knowing what a call means |
-| `service.blood` | the eight calls of `proto/remote_control.proto` |
-| `clock.blood` | the 60 Hz task, and what it shares with the window |
-| `draw.blood`, `window.blood` | the picture, the window and its files |
-| `main.blood` | options, start and end |
+| `rig.blood` | Bones, values and degrees, the movements, the surface of the hand |
+| `control.blood` | What the two hands do: movements, keys, streamed values, smoothing |
+| `lsl.blood` | Streams in and out, the search, the settings for liblsl |
+| `remote.blood` | Connections and calls over gRPC |
+| `service.blood` | The answers to the eight calls |
+| `clock.blood` | The clock, and what it shares with the window |
+| `draw.blood`, `window.blood` | The picture, the window and its files |
+| `main.blood` | Options, start and end |
 
-The gRPC messages are generated from `proto/remote_control.proto` into `blood/generated/`. The `.proto` is the contract.
-MyoGestic keeps its own copy and generates its Python code from that.
+`blood/generated/` is made from `proto/remote_control.proto`. MyoGestic has its own copy of that file.
 
-## The hand
+## The hand model
 
-Both hands on the screen are the same left hand, from `models/WVRLeftHand_1106_ASCII.fbx`. For right hands VHI mirrors
-the finished picture, so no angle or streamed value depends on the side. The model has 26 bones named
-`WaveBone_1` and so on. VHI moves the wrist, three joints per finger, and the thumb's metacarpal:
+The model is `models/WVRLeftHand_1106_ASCII.fbx`. VHI moves 16 of its joints, and the first bone of the thumb.
 
-```text
-index  joint                        bone in the model
-  0    wrist                        WaveBone_1
-  1-3  thumb  from the palm out     WaveBone_3 / 4 / 5
-  4-6  index                        WaveBone_7 / 8 / 9
-  7-9  middle                       WaveBone_12 / 13 / 14
- 10-12 ring                         WaveBone_17 / 18 / 19
- 13-15 pinky                        WaveBone_22 / 23 / 24
-  -    thumb's metacarpal           WaveBone_2
-```
+| Joint | Bone in the model | DOF |
+|---|---|---|
+| 0, wrist | `WaveBone_1` | `wrist.flexion` on X, `wrist.abduction` on Y, `wrist.rotation` on Z |
+| 1 to 3, thumb | `WaveBone_3`, `4`, `5` | `thumb.flexion` on X, and for joint 1 also on Y. `thumb.abduction` on Z, for joints 1 and 2. |
+| 4 to 6, index | `WaveBone_7`, `8`, `9` | `index` on X |
+| 7 to 9, middle | `WaveBone_12`, `13`, `14` | `middle` on X |
+| 10 to 12, ring | `WaveBone_17`, `18`, `19` | `ring` on X |
+| 13 to 15, pinky | `WaveBone_22`, `23`, `24` | `little` on X |
+| First bone of the thumb | `WaveBone_2` | `thumb.abduction` above 0, up to 45° |
 
-A hand holds nine standard values. `AT_PLUS_ONE` in `rig.blood` says how many degrees each joint turns at `+1`, and the
-[LSL reference](../reference/lsl-reference.md#the-nine-dofs) lists which value moves which joint. What an outlet sends is
-computed back from the degrees that are shown.
+`AT_PLUS_ONE` in `rig.blood` says how many degrees each joint turns at `+1`. VHI calculates the values that it sends from
+the degrees that it shows.
+
+For right hands, VHI mirrors the finished picture. The angles and the values stay the same.
 
 ## Drawing
 
-Blood has a library for windows and flat shapes, but none for 3D. So VHI bends the hand's surface itself, lights each
-corner, sorts the triangles from back to front and gives them to the window library, which draws them on the graphics
-card. Colours and light are those of the Godot version, and `tests/pictures.py` compares the two.
+Blood has a library for windows and flat shapes, but not for 3D. So VHI bends the surface of the hand, lights it, and sorts
+its triangles from back to front. The graphics card draws them.
 
-Where two fingers push into each other, sorting whole triangles can leave a ragged edge. You can see it at the grey thumb
-in a streamed fist. It is only in the picture: no value is affected.
-
-A hand that streams at 32 poses a second is drawn 32 times a second, and a still one not at all.
+If two fingers push into each other, their edge can look ragged. You see this at the thumb of a streamed fist. Only the
+picture is affected, not the values.
