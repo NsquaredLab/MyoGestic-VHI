@@ -1,0 +1,188 @@
+{# The front page. It has its own look, that of VHI's window, so it doesn't extend Material's base.html.
+   home/home.css and home/home.js belong to it. tests/test_home_page.py checks its links. #}
+{% macro dial(key, label, unit, value, low, high, step, digits) -%}
+<label class="dial" style="--at: {{ (value - low) / (high - low) }}"><span class="named"><span>{{ label }}</span><b>{{ ('%.' ~ digits ~ 'f') | format(value) }} {{ unit }}</b></span>
+<span class="slide"><input type="range" autocomplete="off" aria-label="{{ label }}" data-set="{{ key }}" data-digits="{{ digits }}" data-unit="{{ unit }}" min="{{ low }}" max="{{ high }}" step="{{ step }}" value="{{ value }}"></span></label>
+{%- endmacro %}
+{% set streams = [('Thumb flexion', 'thumb.flexion', 0), ('Thumb abduction', 'thumb.abduction', -1), ('Index', 'index', 0), ('Middle', 'middle', 0), ('Ring', 'ring', 0), ('Pinky', 'little', 0), ('Wrist flexion', 'wrist.flexion', -1), ('Wrist abduction', 'wrist.abduction', -1), ('Wrist rotation', 'wrist.rotation', -1)] %}
+{% set github = 'https://github.com/NsquaredLab/MyoGestic-VHI' %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ config.site_name }}</title>
+<meta name="description" content="{{ page.meta.description }}">
+<meta property="og:title" content="{{ config.site_name }}">
+<meta property="og:description" content="{{ page.meta.description }}">
+<meta property="og:image" content="https://nsquaredlab.github.io/MyoGestic-VHI/images/vhi-overview.png">
+<link rel="icon" href="{{ 'images/vhi-icon.png' | url }}">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="{{ 'home/home.css' | url }}">
+<script type="module" src="{{ 'home/home.js' | url }}"></script>
+</head>
+<body>
+
+<header>
+<div class="wide">
+<a class="brand" href="#top"><img src="{{ 'images/vhi-icon.svg' | url }}" alt="" width="36" height="36">Virtual Hand Interface</a>
+<nav aria-label="Main">
+<a href="{{ 'overview/' | url }}">Docs</a>
+<a href="{{ github }}">GitHub</a>
+<a href="https://github.com/NsquaredLab/MyoGestic">MyoGestic</a>
+</nav>
+</div>
+</header>
+
+<main id="top">
+<section id="hero" class="on-dark">
+<div class="wide">
+<h1 class="two"><span>A hand to copy, </span><span>and one your model moves.</span></h1>
+<div class="two lead">
+<p>VHI shows two hands during an EMG experiment. The participant copies the left one. The right one shows what your model predicts, as it happens.</p>
+<div class="actions">
+<a class="warm" href="#download">Download VHI 3.0</a>
+<a class="outline" href="{{ 'getting-started/' | url }}">Read the docs</a>
+</div>
+</div>
+
+<div class="two hands">
+<div class="side">
+<div class="show">
+<div class="title"><strong id="name">Pointing</strong><span id="word">Hold</span></div>
+<div id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div class="hand"><img src="{{ 'home/copy.webp' | url }}" alt="The hand to copy, in skin colour, pointing"><canvas id="copy" aria-hidden="true"></canvas></div>
+<div id="moves" role="group" aria-label="Movement">
+{% for name in ['Pointing', 'Fist', 'Two finger pinch', 'Index', 'Thumb'] %}
+<button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ name }}</button>
+{% endfor %}
+</div>
+</div>
+<div class="strip">
+<div class="dials">
+{{ dial('speed', 'Speed', 'Hz', 0.5, 0.05, 2, 0.05, 2) }}
+{{ dial('hold', 'Hold', 's', 1, 0, 10, 0.1, 1) }}
+{{ dial('rest', 'Rest', 's', 1, 0, 10, 0.1, 1) }}
+</div>
+<p>Closing and opening take <span id="half">2.0</span> s each, one round <span id="round">6.0</span> s.</p>
+</div>
+</div>
+<div class="side">
+<div class="show">
+<div class="title"><strong>Prediction</strong><span id="live">Live, smoothed</span></div>
+<div class="nobars"></div>
+<div class="hand"><img src="{{ 'home/predicted.webp' | url }}" alt="The predicted hand, in grey, pointing as well"><canvas id="predicted" aria-hidden="true"></canvas></div>
+<p class="aside">There is no model on this page. The grey hand is only told open or closed, so you can see what smoothing does.</p>
+</div>
+<div class="strip grey">
+<div class="dials">
+<div><span id="smoothing-name">Smoothing</span><button id="smoothing" type="button" role="switch" aria-checked="true" aria-labelledby="smoothing-name"><i></i></button></div>
+{{ dial('delay', 'Delay', 's', 0.2, 0.05, 1, 0.05, 2) }}
+<button id="ground" type="button">Dark background</button>
+</div>
+<p><span id="note">VHI_Predict carries the smoothed values.</span></p>
+</div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="wide first">
+<div class="two">
+<div>
+<h2>Send a number, a finger moves</h2>
+<p>Each movement of the grey hand has its own LSL stream with one number in it. 0 is rest and 1 is all the way. The thumb's abduction and the wrist also go the other way, to −1. VHI finds a stream by its name, and you send only the ones you need.</p>
+<div id="streams" role="group" aria-label="Stream">
+{% for name, address, low in streams %}
+<button type="button" data-address="{{ address }}" data-low="{{ low }}" aria-pressed="{{ 'true' if address == 'index' else 'false' }}">{{ name }}</button>
+{% endfor %}
+</div>
+<pre><code>from pylsl import StreamInfo, StreamOutlet
+
+info = StreamInfo("<b>vhi.prediction.<span id="address">index</span></b>",
+                  "MyoGestic_Control", 1, 32,
+                  "float32", "my_uid")
+outlet = StreamOutlet(info)
+outlet.push_sample([<b id="sample">1.00</b>])</code></pre>
+</div>
+<div id="try">
+<canvas id="single" role="img" aria-label="The grey hand moved by the chosen stream"></canvas>
+<label><span id="part">Index</span><input id="value" type="range" autocomplete="off" min="0" max="1" step="0.01" value="1"><span id="number">1.00</span></label>
+</div>
+</div>
+</section>
+
+<section class="wide">
+<div class="two">
+<div>
+<h2>Both hands are streams, too</h2>
+<p>VHI sends what it shows, 60 times a second and with nine values for each hand. Record both streams next to your EMG, and you know later which position was on the screen at which moment.</p>
+<p>The plot shows the last 12 seconds of the two hands at the top of this page. Change a setting there and it changes too.</p>
+<ul class="key"><li><i></i>VHI_Control</li><li><i></i>VHI_Predict</li></ul>
+</div>
+<div class="plot">
+<div>{% for name, address, low in streams %}<div>{{ name }}</div>{% endfor %}</div>
+<canvas id="plot" role="img" aria-label="Nine rows, one for each value, with the hand to copy and the prediction following it"></canvas>
+</div>
+</div>
+</section>
+
+<section class="wide">
+<h2>Move it yourself, or let MyoGestic do it</h2>
+<div class="two">
+<dl>
+<dt><kbd>←</kbd><kbd>→</kbd></dt><dd>choose one of the 17 movements</dd>
+<dt><kbd>↓</kbd><kbd>↑</kbd></dt><dd>start it and stop it</dd>
+<dt><kbd class="long">Space</kbd></dt><dd>freeze the hand where it is</dd>
+<dt><kbd>S</kbd></dt><dd>open the settings, which VHI remembers</dd>
+<dt><kbd>B</kbd></dt><dd>switch between blue and dark</dd>
+</dl>
+<p><a href="https://github.com/NsquaredLab/MyoGestic">MyoGestic</a> is our program for recording EMG and training models on it. It starts VHI and plays the movements. While it records, the keys and the settings are locked. Your own program can do the same over <a href="{{ 'reference/grpc-api/' | url }}">gRPC</a>.</p>
+</div>
+</section>
+
+<section class="wide">
+<div class="two">
+<div>
+<h2>3.0 is a new, much smaller program</h2>
+<p>It is written in <a href="https://github.com/anomalyco/blood">Blood</a> and no longer needs a game engine. Stream names and values are those of 2.1, so MyoGestic drives it unchanged.</p>
+<p class="before"><strong>Coming from version 2?</strong> The wrist now turns around the right axes. Don't mix wrist recordings from before and after. <a href="{{ 'upgrading-to-v3/' | url }}">What to watch out for</a></p>
+</div>
+<table>
+<thead><tr><th scope="col">On a Mac with M5 Pro</th><th scope="col">2.1</th><th scope="col">3.0</th></tr></thead>
+<tbody>
+<tr><th scope="row">Download</th><td>158 MB</td><td>2.4 MB</td></tr>
+<tr><th scope="row">Memory, hands still</th><td>817 MB</td><td>51 MB</td></tr>
+<tr><th scope="row">Memory, 32 poses a second</th><td>830 MB</td><td>170 MB</td></tr>
+<tr><th scope="row">Processor core, hands still</th><td>19 %</td><td>1 %</td></tr>
+<tr><th scope="row">Processor core, 32 poses a second</th><td>29 %</td><td>7 %</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section id="download">
+<div class="wide">
+<h2>Download VHI 3.0</h2>
+<div class="systems">
+{% for name, needs, file, size in [('Mac', 'Apple silicon, macOS 14.4 or newer', 'VHI-macos-arm64.zip', '2.4 MB'), ('Windows', '64-bit Windows 11', 'VHI-windows-x64.zip', '2.6 MB'), ('Linux', 'x86-64, Ubuntu 24.04 or newer, Vulkan', 'VHI-linux-x64.tar.gz', '5.9 MB')] %}
+<div><h3>{{ name }}</h3><p>{{ needs }}</p><a href="{{ github }}/releases/latest/download/{{ file }}">Download, {{ size }}</a></div>
+{% endfor %}
+</div>
+<div class="two">
+<div><p>With MyoGestic installed, this gets it for you:</p><pre><code>python -m myogestic.tools.install_vhi</code></pre></div>
+<p>Mac and Windows stop it the first time, because it isn't signed by a registered developer. <a href="{{ 'getting-started/' | url }}">Getting started</a> shows what to click.</p>
+</div>
+</div>
+</section>
+</main>
+
+<footer class="on-dark">
+<div class="wide two">
+<div><a class="lab" href="https://www.nsquared.tf.fau.de/"><img src="{{ 'home/logo.png' | url }}" alt="N-squared Lab, FAU Erlangen-Nürnberg" width="254" height="51"></a><p>VHI is free software under the <a href="{{ github }}/blob/main/LICENSE">GPL-3.0</a>. Something doesn't work? <a href="{{ github }}/issues">Tell us on GitHub</a>.</p></div>
+<div><strong>Used VHI in your research? Please cite</strong><p>Sîmpetru et al., <a href="https://doi.org/10.1126/sciadv.ads9150">MyoGestic: EMG interfacing framework for decoding multiple spared motor dimensions in individuals with neural lesions</a>. Science Advances 11, eads9150 (2025).</p></div>
+</div>
+</footer>
+</body>
+</html>

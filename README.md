@@ -6,7 +6,7 @@
 
 **Real-time 3D hand visualisation for HD-sEMG, driven over LSL and gRPC.**
 
-[Documentation](docs/index.md) ·
+[Documentation](docs/overview.md) ·
 [MyoGestic](https://github.com/NsquaredLab/MyoGestic) ·
 [N-squared Lab](https://www.nsquared.tf.fau.de/)
 

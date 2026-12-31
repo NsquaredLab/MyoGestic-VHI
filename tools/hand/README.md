@@ -10,3 +10,9 @@ uv run --no-project --with numpy python tools/hand/pack.py hand.json blood/hand.
 ```
 
 `pack.py` describes both files.
+
+The front page of the website shows the same hand. After a change, make its smaller file `docs/home/hand.bin` again:
+
+```sh
+uv run --no-project --with numpy python tools/hand/web.py
+```

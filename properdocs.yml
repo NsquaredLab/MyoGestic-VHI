@@ -12,7 +12,6 @@ theme:
   logo: images/vhi-icon.png
   favicon: images/vhi-icon.png
   features:
-    - navigation.instant
     - navigation.tracking
     - navigation.tabs
     - navigation.tabs.sticky
@@ -90,6 +89,7 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Overview: overview.md
   - Getting Started: getting-started.md
   - Upgrading to 3.0: upgrading-to-v3.md
   - Upgrading to 2.0: upgrading-to-v2.md
