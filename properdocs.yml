@@ -44,10 +44,6 @@ theme:
   icon:
     repo: fontawesome/brands/github
 
-# Our own notes, not part of the site.
-exclude_docs: |
-  /superpowers/
-
 validation:
   anchors: warn
 
