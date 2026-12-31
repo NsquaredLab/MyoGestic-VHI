@@ -94,7 +94,7 @@ def test_this_is_the_blood_build(v2):
     stub, pb2 = v2
     m = stub.GetControlManifest(pb2.GetControlManifestRequest(), timeout=5)
     assert (m.target_name, m.vocabulary_version, m.target_version) == (
-        "Virtual Hand Interface", "2", "3.1.0",
+        "Virtual Hand Interface", "2", "3.1.1",
     )
     assert len(m.capabilities) == 19
 
@@ -173,11 +173,14 @@ def test_a_stream_of_only_nan_is_still_there(outlet):
         assert {s[4] for s, _ in watch(inlet, 7.0)} == {0.5}
 
 
-def test_a_stream_with_two_channels_is_ignored(outlet):
+def test_a_stream_with_two_channels_is_ignored_and_named_once(vhi_process, outlet):
     inlet, _ = outlet("VHI_Predict")
     with feed("vhi.prediction.index", 0.5, channels=2), feed("vhi.prediction.middle", 0.5):
         wait_until(inlet, lambda s: abs(s[3] - 0.5) < 0.01)
-        assert {s[2] for s, _ in watch(inlet, 2.0)} == {0.0}
+        # Long enough for the next search.
+        assert {s[2] for s, _ in watch(inlet, 8.0)} == {0.0}
+    said = [x for x in vhi_process.log.read_text().splitlines() if "channel" in x and "vhi.prediction" in x]
+    assert said == ["VHI does not use vhi.prediction.index: it has 2 channels, but needs 1"]
 
 
 def test_a_fast_stream_does_not_slow_the_outlets(outlet):
